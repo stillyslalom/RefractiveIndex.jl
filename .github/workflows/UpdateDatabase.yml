@@ -1,0 +1,100 @@
+name: Update database
+# Every week, check for a new release of the refractiveindex.info database. If there is one,
+# point Artifacts.toml at it, run the tests, and open a pull request.
+# A pull request opened with the default GITHUB_TOKEN does not start other workflows, so
+# this job runs the tests itself and writes the result into the pull request description.
+on:
+  schedule:
+    - cron: '23 6 * * 1'  # Mondays
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream release tag, e.g. v2026-05-24. Empty: the latest release.'
+        required: false
+        default: ''
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the upstream release
+        id: release
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${INPUT_TAG:-$(gh api repos/polyanskiy/refractiveindex.info-database/releases/latest --jq .tag_name)}"
+          if ! [[ "$TAG" =~ ^v[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::Unexpected upstream tag: $TAG"
+            exit 1
+          fi
+          CURRENT="$(grep -oE 'archive/v[0-9]{4}-[0-9]{2}-[0-9]{2}\.tar\.gz' Artifacts.toml | grep -oE 'v[0-9-]+[0-9]')"
+          BRANCH="update-database-$TAG"
+          echo "Upstream release: $TAG. Included database: $CURRENT."
+          if [ "$TAG" = "$CURRENT" ]; then
+            echo "The included database is already $TAG."
+          elif git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "Branch $BRANCH exists. Merge or close its pull request and delete the branch first."
+          else
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: julia-actions/setup-julia@v2
+        if: steps.release.outputs.tag
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v2
+        if: steps.release.outputs.tag
+      - name: Point Artifacts.toml at the new release
+        if: steps.release.outputs.tag
+        run: |
+          julia --project=deps -e 'using Pkg; Pkg.instantiate()'
+          julia --project=deps deps/add_artifact.jl "${{ steps.release.outputs.tag }}"
+          git diff --stat
+      - name: Run the tests
+        if: steps.release.outputs.tag
+        id: tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          julia --project -e 'using Pkg; Pkg.test()' 2>&1 | tee test.log
+      - name: Open a pull request
+        if: steps.release.outputs.tag
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          CURRENT: ${{ steps.release.outputs.current }}
+          BRANCH: ${{ steps.release.outputs.branch }}
+          OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add Artifacts.toml
+          git commit -m "Update refractiveindex.info database to $TAG"
+          git push origin "$BRANCH"
+          {
+            echo "Updates the included refractiveindex.info database from $CURRENT to [$TAG](https://github.com/polyanskiy/refractiveindex.info-database/releases/tag/$TAG)."
+            echo
+            echo "**Tests: $OUTCOME** (run by this workflow; CI does not start on pull requests opened by GitHub Actions — push a commit or close and reopen the pull request to run it)."
+            echo
+            echo '<details><summary>Test summary</summary>'
+            echo
+            echo '```'
+            grep -E 'Test Summary|^[A-Za-z].*\|' test.log | tail -n 20 || true
+            grep -E -A 20 'Pages that failed' test.log | head -n 40 || true
+            echo '```'
+            echo '</details>'
+            echo
+            echo "Before merging (see deps/README.md):"
+            echo "- [ ] Remove pages fixed upstream from \`UPSTREAM_DATA_ERRORS\` (they report an Unexpected Pass)"
+            echo "- [ ] Update test ids for pages renamed upstream, and add aliases for them"
+            echo "- [ ] Bump the version in Project.toml and add a NEWS.md entry"
+          } > body.md
+          gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
+            --title "Update refractiveindex.info database to $TAG" --body-file body.md

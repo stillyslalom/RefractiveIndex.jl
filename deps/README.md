@@ -1,4 +1,19 @@
 # Database update procedure
-1. `cd` to `deps` directory and activate, then instantiate the environment.
-2. Modify the `add_artifact.jl` script to reflect the new database release date and run it.
-3. Update `DB_VERSION` in `src/RefractiveIndex.jl` to reflect the new database release date.
+
+The `Update database` workflow (`.github/workflows/UpdateDatabase.yml`) checks every week
+for a new release of the [refractiveindex.info database](https://github.com/polyanskiy/refractiveindex.info-database/releases)
+and opens a pull request that runs steps 1–2 and the tests. To do it by hand:
+
+1. Instantiate this environment and point `Artifacts.toml` at the new release tag:
+   ```
+   julia --project=deps -e 'using Pkg; Pkg.instantiate()'
+   julia --project=deps deps/add_artifact.jl v2026-05-24
+   ```
+   `RefractiveIndex.DB_VERSION` is derived from the artifact, so `src/` needs no change.
+2. Run the tests: `julia --project -e 'using Pkg; Pkg.test()'`.
+   - The `Database` testset loads every page. Pages listed in `UPSTREAM_DATA_ERRORS`
+     (test/runtests.jl) that the new release fixes report an "Unexpected Pass": remove them.
+   - Unit tests that use page ids renamed upstream fail with a `KeyError`: update the ids.
+3. Pages renamed or removed upstream: add aliases from the old ids to the new ones so that
+   existing code keeps working (see the alias table in `src/`).
+4. Bump the version in `Project.toml` and add a NEWS.md entry naming the database release.

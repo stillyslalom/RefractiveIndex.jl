@@ -58,6 +58,13 @@ Wavelengths outside the range of the data throw a `DomainError`. `extrapolate=tr
 
 The database is currently limited to dispersion and extinction ('n-k') data. Future versions of the package may include the new [n₂](https://refractiveindex.info/n2) (nonlinear index) database - please file an issue if this functionality is important to you.
 
+### How to cite
+If you use this package in published work, please cite the database paper and this package (see [CITATION.cff](CITATION.cff), or "Cite this repository" on GitHub), and state the database release (`RefractiveIndex.DB_VERSION`):
+
+> M. N. Polyanskiy, *Refractiveindex.info database of optical constants*, Scientific Data **11**, 94 (2024). https://doi.org/10.1038/s41597-023-02898-2
+
+The original publications of the data are listed in the `reference` of each material.
+
 ### Related projects
 Database repository: https://github.com/polyanskiy/refractiveindex.info-database
 

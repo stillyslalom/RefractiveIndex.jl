@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: >-
+  If you use RefractiveIndex.jl in published work, please cite this package and the
+  refractiveindex.info database paper (listed under references), and state the package
+  version and the database release (RefractiveIndex.DB_VERSION).
+title: "RefractiveIndex.jl: Julia interface to the refractiveindex.info database"
+type: software
+authors:
+  - given-names: Alex
+    family-names: Ames
+  - name: RefractiveIndex.jl contributors
+repository-code: "https://github.com/stillyslalom/RefractiveIndex.jl"
+url: "https://stillyslalom.github.io/RefractiveIndex.jl"
+license: MIT
+keywords:
+  - refractive index
+  - optical constants
+  - dispersion
+  - julia
+references:
+  - type: article
+    authors:
+      - given-names: Mikhail N.
+        family-names: Polyanskiy
+    title: "Refractiveindex.info database of optical constants"
+    journal: Scientific Data
+    volume: 11
+    start: 94
+    year: 2024
+    doi: 10.1038/s41597-023-02898-2
