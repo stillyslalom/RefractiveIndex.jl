@@ -57,11 +57,13 @@ struct RefractiveMaterial
 end
 
 """
-    RefractiveMaterial(shelf, book, page)
+    RefractiveMaterial(shelf, book, page; database=RefractiveIndex.default_database())
 
 Load the refractive index (n) and extinction coefficient (k) data of a page of the
 [refractiveindex.info](https://refractiveindex.info/) database, identified by its shelf,
-book, and page (as in the website's URLs). Call the material at a wavelength to get n:
+book, and page (as in the website's URLs). By default the page comes from the copy of the
+database included with the package; pass a [`RefractiveIndex.Database`](@ref) to use
+another one. Call the material at a wavelength to get n:
 
     m(λ)                         # λ in µm
     m(λ_with_units)              # any Unitful.jl length
@@ -120,10 +122,10 @@ julia> F1(0.35; extrapolate=true)
 1.6814091270241491
 ```
 """
-function RefractiveMaterial(shelf, book, page)
+function RefractiveMaterial(shelf, book, page; database::Database=default_database())
     key = (String(shelf), String(book), String(page))
-    metadata = RI_LIB[key]
-    path = joinpath(RI_INFO_ROOT[], "data", metadata.path)
+    metadata = database.nk[key]
+    path = joinpath(database.root, "data", metadata.path)
     isfile(path) || error("Data file for $shelf/$book/$page not found: $path")
     return _load_material(path, string(book, " ($(metadata.name))"), key)
 end
@@ -157,7 +159,7 @@ function _load_material(path, name, id=("", "", ""))
 end
 
 """
-    RefractiveMaterial(url::String)
+    RefractiveMaterial(url::String; database=RefractiveIndex.default_database())
 
 Extracts the shelf, book, and page from a refractiveindex.info URL and loads
 the corresponding data from the local database (does not require an active internet connection).
@@ -165,6 +167,8 @@ the corresponding data from the local database (does not require an active inter
 !!! warning
     The refractiveindex.info website is regularly updated and may contain materials not yet
     available in the local copy of the database, which is updated on a roughly annual basis.
+    To use a newer copy, clone the [database repository](https://github.com/polyanskiy/refractiveindex.info-database)
+    and pass `database=RefractiveIndex.Database("path/to/database")`.
 
 # Examples
 ```julia-repl
@@ -174,13 +178,13 @@ Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)
   k: none
 ```
 """
-function RefractiveMaterial(url::String)
+function RefractiveMaterial(url::String; database::Database=default_database())
     query = _query_params(url)
     absent = filter(k -> !haskey(query, k), ["shelf", "book", "page"])
     isempty(absent) || throw(ArgumentError(
         "Invalid refractiveindex.info URL (no $(join(absent, ", ")) parameter): $url. " *
         "Expected e.g. https://refractiveindex.info/?shelf=main&book=Ar&page=Peck-15C"))
-    RefractiveMaterial(query["shelf"], query["book"], query["page"])
+    RefractiveMaterial(query["shelf"], query["book"], query["page"]; database)
 end
 
 # Fields renamed in v0.6

@@ -27,6 +27,7 @@
   `RefractiveIndex.LinearTable`. A `Vector{RefractiveMaterial}`, e.g. the layers of a
   multilayer stack, is now concrete: evaluating a 6-layer stack of mixed materials went
   from 212 ns with 17 allocations to 34 ns with none.
+- **Julia 1.10 or newer** is required (was 1.6, which CI no longer tested).
 - `m.λrange` and `m.dispersion` still work but are deprecated: use `λrange(m)` and
   `m.n`/`m.k`.
 - `show(io, m)` prints the call that loads the material, e.g.
@@ -34,6 +35,12 @@
   with their ranges.
 
 ### New features
+
+- **Other copies of the database.** `RefractiveIndex.Database(path)` loads the `database/`
+  folder of any copy of the database, e.g. a clone of the upstream repository for data
+  newer than the included release. Pass it as `RefractiveMaterial(...; database=db)` (also
+  for URLs). `RefractiveIndex.default_database()` is the included copy, and
+  `keys(db)` lists its pages.
 
 - `permittivity(m, λ; convention=:physics)`: the complex relative permittivity (n + ik)²,
   or (n - jk)² with `convention=:engineering`. Uses k = 0 for materials without k data.
@@ -53,8 +60,13 @@
 
 ### Other changes
 
-- BasicInterpolators.jl is no longer a dependency; tables use a built-in linear
-  interpolation.
+- The location of the included database is looked up when the package is loaded instead
+  of when it is precompiled, so a moved depot or a system image (PackageCompiler) still
+  finds it.
+- Dependencies: BasicInterpolators.jl, Scratch.jl, Serialization and Pkg are no longer
+  needed (tables use a built-in linear interpolation; the catalog index is part of the
+  precompiled package; artifacts come from the lighter Artifacts stdlib). `using
+  RefractiveIndex` takes about 0.3 s instead of 0.47 s.
 
 ## v0.5.2
 

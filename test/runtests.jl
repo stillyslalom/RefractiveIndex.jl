@@ -260,6 +260,48 @@ k: none
         end
     end
 
+    @testset "Database objects" begin
+        db = RefractiveIndex.default_database()
+        @test db.version == RefractiveIndex.DB_VERSION
+        @test isfile(joinpath(db.root, "catalog-nk.yml"))
+        @test length(db) == length(collect(keys(db))) > 3000
+        @test ("main", "Ar", "Peck-15C") in keys(db)
+        @test RefractiveIndex.RI_LIB === db.nk
+        # Another copy of the database, from its database/ folder
+        copy = RefractiveIndex.Database(db.root; version="copy")
+        @test copy.version == "copy" && length(copy) == length(db)
+        @test repr(copy) == "RefractiveIndex.Database(\"copy\", $(length(db)) pages)"
+        @test RefractiveMaterial("main", "Ar", "Peck-15C"; database=copy)(0.5) ==
+              RefractiveMaterial("main", "Ar", "Peck-15C")(0.5)
+        @test RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=Ar&page=Peck-15C"; database=copy)(0.5) ==
+              RefractiveMaterial("main", "Ar", "Peck-15C")(0.5)
+        @test RefractiveIndex.Database(db.root).version == RefractiveIndex.DB_VERSION
+        @test_throws ArgumentError RefractiveIndex.Database(dirname(db.root))
+        # Only the pages in its catalog
+        mktempdir() do dir
+            write(joinpath(dir, "catalog-nk.yml"), """
+                - SHELF: main
+                  content:
+                    - BOOK: Ar
+                      content:
+                        - PAGE: Peck-15C
+                          name: "Peck"
+                          data: main/Ar/nk/Peck-15C.yml
+                        - PAGE: Peck-15C
+                          name: "duplicate entry, ignored"
+                          data: main/Ar/nk/other.yml
+                """)
+            mkpath(joinpath(dir, "data", "main", "Ar", "nk"))
+            cp(joinpath(db.root, "data", db.nk[("main", "Ar", "Peck-15C")].path), joinpath(dir, "data", "main", "Ar", "nk", "Peck-15C.yml"))
+            small = RefractiveIndex.Database(dir)
+            @test collect(keys(small)) == [("main", "Ar", "Peck-15C")]
+            @test small.nk[("main", "Ar", "Peck-15C")].name == "Peck"
+            @test RefractiveMaterial("main", "Ar", "Peck-15C"; database=small)(0.5) ==
+                  RefractiveMaterial("main", "Ar", "Peck-15C")(0.5)
+            @test_throws KeyError RefractiveMaterial("main", "Ar", "Borzsonyi"; database=small)
+        end
+    end
+
     @testset "URLs" begin
         Ar = RefractiveMaterial("main", "Ar", "Peck-15C")
         @test RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=Ar&page=Peck-15C")(0.5) == Ar(0.5)
@@ -312,9 +354,9 @@ end
 # Load every page and evaluate its n and k data mid-range. Errors if the page has no
 # reference, logs a warning while loading (e.g. a duplicate YAML key), or gives a
 # non-finite value.
-function check_page(key)
+function check_page(key, database)
     logs, m = Test.collect_test_logs(min_level=Logging.Warn) do
-        RefractiveMaterial(key...)
+        RefractiveMaterial(key...; database)
     end
     isempty(logs) || error("logged while loading: ", first(logs).message)
     isempty(strip(m.reference)) && error("empty REFERENCES")
@@ -343,18 +385,25 @@ const UPSTREAM_DATA_ERRORS = Set([
     ("main", "AgGaSe2", "Boyd-o"),
 ])
 
-@testset "Database" begin
-    @test length(RefractiveIndex.RI_LIB) > 3000
+# Set REFRACTIVEINDEX_DATABASE to the database/ folder of another copy of the database
+# (e.g. a clone of the upstream `develop` branch) to check all of its pages instead.
+const SWEEP_DATABASE = haskey(ENV, "REFRACTIVEINDEX_DATABASE") ?
+    RefractiveIndex.Database(ENV["REFRACTIVEINDEX_DATABASE"]) : RefractiveIndex.default_database()
+
+@testset "Database: $(SWEEP_DATABASE.version)" begin
+    @test length(SWEEP_DATABASE) > 3000
+    known = SWEEP_DATABASE === RefractiveIndex.default_database() ? UPSTREAM_DATA_ERRORS : Set()
     failures = String[]
-    for key in sort!(collect(keys(RefractiveIndex.RI_LIB)))
-        if key in UPSTREAM_DATA_ERRORS
-            @test_broken check_page(key)
+    for key in sort!(collect(keys(SWEEP_DATABASE)))
+        if key in known
+            @test_broken check_page(key, SWEEP_DATABASE)
             continue
         end
         try
-            check_page(key)
+            check_page(key, SWEEP_DATABASE)
         catch e
-            push!(failures, string(join(key, "/"), ": ", first(split(sprint(showerror, e), '\n'))))
+            push!(failures, string(join(key, "/"), ": ", first(split(sprint(showerror, e), '
+'))))
         end
     end
     isempty(failures) || @error "Pages that failed to load or evaluate" failures

@@ -13,6 +13,8 @@
     end
 
     @compile_workload begin
+        _load_default_index!()
+        _set_default_database!()
         redirect_stdout(devnull) do
             exercise(RefractiveMaterial("main", "Ar", "Grace-liquid-90K"))
             exercise(RefractiveMaterial("main", "CdTe", "Marple"))
