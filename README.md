@@ -70,7 +70,21 @@ julia> NBK7(0.58756), NBK7(0.58756; T=333.15), NBK7(0.58756; T=60u"°C")
 (1.5168001097398938, 1.5169156887390853, 1.5169156887390853)
 ```
 
-The database is currently limited to dispersion and extinction ('n-k') data. Future versions of the package may include the new [n₂](https://refractiveindex.info/n2) (nonlinear index) database - please file an issue if this functionality is important to you.
+The [n₂ database](https://refractiveindex.info/n2) of nonlinear refractive indices (n = n₀ + n₂I) is loaded with `NonlinearMaterial`, by shelf, book and page or by its URL. Calling it gives n₂ in m²/W, interpolated between the tabulated wavelengths; most pages give a single wavelength. `conditions` gives the measurement method and pulse duration (s):
+```julia
+julia> SiO2 = NonlinearMaterial("main", "SiO2", "Milam")
+SiO2 (Milam 1998)
+  n2: tabulated (m²/W), 0.351–1.053 µm
+
+julia> SiO2(1.053), SiO2(800u"nm")
+(2.74e-20, 2.8650570342205325e-20)
+
+julia> conditions(NonlinearMaterial("https://refractiveindex.info/n2?shelf=main&book=SiO2&page=Adair"))
+Dict{Symbol, Any} with 2 entries:
+  :n2_method      => "TWM"
+  :pulse_duration => 3.0e-9
+```
+`keys(RefractiveIndex.default_database().n2)` lists the n₂ pages.
 
 ### How to cite
 If you use this package in published work, please cite the database paper and this package (see [CITATION.cff](CITATION.cff), or "Cite this repository" on GitHub), and state the database release (`RefractiveIndex.DB_VERSION`):

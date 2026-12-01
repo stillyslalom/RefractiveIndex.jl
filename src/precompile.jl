@@ -13,6 +13,12 @@
         material.thermal === nothing || material(midrange(λrange(material, :n)); T=material.thermal.T0 + 10)
     end
 
+    function exercise_n2(material)
+        show(stdout, MIME"text/plain"(), material)
+        show(stdout, material)
+        material(midrange(λrange(material)))
+    end
+
     @compile_workload begin
         _load_default_index!()
         _set_default_database!()
@@ -31,6 +37,7 @@
             exercise(RefractiveMaterial("specs", "HIKARI-optical", "F1"))       # formula + tabulated k
             exercise(RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7"))    # temperature coefficients
             exercise(RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=MgAl2O4&page=Tropf"))
+            exercise_n2(NonlinearMaterial("main", "SiO2", "Milam"))             # n2 catalog
         end
     end
 end

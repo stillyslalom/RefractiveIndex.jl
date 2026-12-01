@@ -8,7 +8,7 @@ using Unitful: Unitful, @u_str, uparse, ustrip, unit, dimension, NoDims, Abstrac
 
 import Base: show
 
-export RefractiveMaterial, dispersion, extinction, permittivity, λrange
+export RefractiveMaterial, NonlinearMaterial, dispersion, extinction, permittivity, λrange
 export showmetadata, conditions, properties, specifications
 
 include("database.jl")
@@ -18,6 +18,7 @@ include("url.jl")
 include("thermal.jl")
 include("material.jl")
 include("units.jl")
+include("nonlinear.jl")
 
 # Pages of the included database by (shelf, book, page), for code that lists them.
 # Same as `keys(default_database())`.

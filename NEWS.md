@@ -61,6 +61,18 @@
   renames 83 pages, e.g. `main/BeAl2O4/Walling-α` to `Walling-a`). It applies to any
   copy of the database that has the new id and not the old one.
 
+- **Nonlinear refractive index (n₂).** `NonlinearMaterial(shelf, book, page)` (or an n₂
+  URL, `https://refractiveindex.info/n2?shelf=...&book=...&page=...`) loads a page of the
+  database's n₂ catalog (`catalog-n2.yml`, 239 pages in the included release). Calling it
+  gives n₂ in m²/W at a wavelength (µm, Unitful, unit string, or photon energy, frequency
+  or wavenumber as for `RefractiveMaterial`), interpolated linearly between the tabulated
+  wavelengths, with the same range check and `extrapolate=true` (end values). Most pages
+  give n₂ at a single wavelength. `λrange`, `conditions` (method, pulse duration in s,
+  ...) and `showmetadata` work as for `RefractiveMaterial`. A `Database` reads
+  `catalog-n2.yml` too (empty for a copy without it), and `keys(db.n2)` lists its pages.
+  An n,k id given to `NonlinearMaterial`, or an n₂ id to `RefractiveMaterial`, logs which
+  one to use before the `KeyError`.
+
 - `permittivity(m, λ; convention=:physics)`: the complex relative permittivity (n + ik)²,
   or (n - jk)² with `convention=:engineering`. Uses k = 0 for materials without k data.
 - `λrange(m, quantity=:nk)`: the wavelength range of the n data (`:n`), the k data (`:k`),

@@ -638,6 +638,198 @@ end
         @test (@allocated at(NBK7, λ, 25u"°C")) == 0
     end
 
+    @testset "Nonlinear refractive index (n2)" begin
+        db = RefractiveIndex.default_database()
+        @test length(db.n2) > 200
+        @test ("main", "SiO2", "Milam") in keys(db.n2)
+        @test !(("main", "SiO2", "Milam") in keys(db))  # keys(db) are the n,k pages
+        @test isconcretetype(NonlinearMaterial)
+
+        # A table: the values of its rows (m²/W), linear in between
+        SiO2 = NonlinearMaterial("main", "SiO2", "Milam")
+        @test SiO2.id == ("main", "SiO2", "Milam")
+        @test SiO2.name == "SiO2 (Milam 1998)"
+        @test occursin("Milam", SiO2.reference)
+        @test strip(SiO2.notes) == "Fused silica."
+        @test isempty(conditions(SiO2)) && isempty(properties(SiO2))
+        @test SiO2.data == [Dict{Symbol, Any}(:type => "tabulated n2", :data => "0.351 3.60e-20\n0.527 3.00e-20\n1.053 2.74e-20\n")]
+        @test λrange(SiO2) == (0.351, 1.053)
+        @test SiO2(0.351) == 3.60e-20
+        @test SiO2(0.527) == 3.00e-20
+        @test SiO2(1.053) == 2.74e-20
+        @test SiO2(0.79) ≈ 3.00e-20 + (2.74e-20 - 3.00e-20) * (0.79 - 0.527) / (1.053 - 0.527)
+        @test SiO2(800u"nm") == SiO2(0.8)
+        @test SiO2(800, "nm") ≈ SiO2(0.8)
+        @test SiO2(1053u"nm") ≈ 2.74e-20
+        @test SiO2(RefractiveIndex.HC_EV_UM / 0.8, "eV") ≈ SiO2(0.8)
+        @test SiO2(uconvert(u"THz", Unitful.c0 / 0.8u"μm")) ≈ SiO2(0.8)
+        @test (@inferred SiO2(0.8)) isa Float64
+        @test (@inferred SiO2(800.0u"nm")) isa Float64
+        n2sum(ms, λ) = sum(m -> m(λ; extrapolate=true), ms)
+        ms = [SiO2, NonlinearMaterial("main", "SiO2", "Adair")]
+        @test eltype(ms) === NonlinearMaterial
+        n2sum(ms, 0.8)
+        @test (@allocated n2sum(ms, 0.8)) == 0
+
+        # Outside the data: a DomainError, or the end values with extrapolate=true
+        @test_throws DomainError SiO2(2.0)
+        @test_throws DomainError SiO2(0.3)
+        @test_throws DomainError SiO2(2u"μm")
+        @test_throws DomainError SiO2(2, "μm")
+        @test_throws DomainError SiO2(NaN)
+        @test SiO2(1.053 * (1 + 1e-12)) ≈ 2.74e-20  # rounding at the ends is accepted
+        @test SiO2(2.0; extrapolate=true) == 2.74e-20
+        @test SiO2(0.3; extrapolate=true) == 3.60e-20
+        @test SiO2(2u"μm"; extrapolate=true) == 2.74e-20
+        @test SiO2(2, "μm"; extrapolate=true) == 2.74e-20
+        @test occursin("n2 data range is 0.351–1.053 µm", sprint(showerror, try SiO2(2.0) catch e e end))
+
+        # Most pages give a single wavelength
+        Adair = NonlinearMaterial("main", "SiO2", "Adair")
+        @test λrange(Adair) == (1.064, 1.064)
+        @test Adair(1.064) == 2.46e-20
+        @test Adair(1064u"nm") ≈ 2.46e-20
+        @test_throws DomainError Adair(0.8)
+        @test occursin("n2 data is at 1.064 µm only", sprint(showerror, try Adair(0.8) catch e e end))
+        @test Adair(0.8; extrapolate=true) == 2.46e-20
+        @test conditions(Adair) == Dict(:n2_method => "TWM", :pulse_duration => 3.0e-9)
+        @test NonlinearMaterial("main", "CdS", "Sheik-Bahae")(0.532) == -5.38e-17  # self-defocusing
+        Ar = NonlinearMaterial("main", "Ar", "Shaw")  # a gas, with temperature and pressure
+        @test Ar(0.248) == 2.9e-23
+        @test conditions(Ar)[:temperature] == 300 && conditions(Ar)[:pressure] == 101325
+        AMTIR = NonlinearMaterial("glass", "AMTIR-1", "Ensley")
+        @test AMTIR(2.0) == 3.8e-18 && AMTIR(3.9) == 7.5e-18
+        @test conditions(AMTIR) == Dict(:n2_method => "Z-scan", :pulse_duration => 100e-15)
+
+        # Display
+        @test repr(SiO2) == "NonlinearMaterial(\"main\", \"SiO2\", \"Milam\")"
+        @test eval(Meta.parse(repr(SiO2)))(0.8) == SiO2(0.8)
+        @test repr(MIME"text/plain"(), SiO2) == "SiO2 (Milam 1998)\n  n2: tabulated (m²/W), 0.351–1.053 µm"
+        @test repr(MIME"text/plain"(), Adair) == "SiO2 (Adair et al. 1989)\n  n2: 2.46e-20 m²/W at 1.064 µm"
+        @test occursin("\nNotes: Fused silica.\nn2: tabulated (m²/W), 0.351–1.053 µm\nConditions: ", sprint(showmetadata, SiO2))
+        @test occursin("NonlinearMaterial(\"main\", \"SiO2\", \"Milam\")", repr(MIME"text/plain"(), [SiO2, Adair]))
+
+        # URLs: the n2 URLs of the website (path /n2)
+        @test NonlinearMaterial("https://refractiveindex.info/n2?shelf=main&book=SiO2&page=Milam").id == SiO2.id
+        @test NonlinearMaterial("https://refractiveindex.info/n2/?page=Milam&book=SiO2&shelf=main#x").id == SiO2.id
+        @test NonlinearMaterial("refractiveindex.info/n2?shelf=main&book=SiO2&page=Milam").id == SiO2.id
+        @test_throws ArgumentError NonlinearMaterial("https://refractiveindex.info/?shelf=main&book=SiO2&page=Milam")
+        @test_throws ArgumentError NonlinearMaterial("https://refractiveindex.info/n2?shelf=main&book=SiO2")
+        @test RefractiveIndex._url_path("https://refractiveindex.info/?shelf=main") == ""
+        @test RefractiveIndex._url_path("https://refractiveindex.info") == ""
+
+        # Ids of the other catalog are pointed out; similar ids are logged as for n,k pages
+        @test_logs (:info, r"an n2 \(nonlinear refractive index\) page with this id: load it with NonlinearMaterial") #=
+            =# @test_throws KeyError RefractiveMaterial("main", "SiO2", "Milam")
+        @test_logs (:info, r"an n,k page with this id: load it with RefractiveMaterial") #=
+            =# @test_throws KeyError NonlinearMaterial("main", "Ar", "Peck-15C")
+        @test_logs (:info, r"^No n2 page .* Similar pages:\n  \(\"main\", \"SiO2\", \"Milam\"\)") #=
+            =# @test_throws KeyError NonlinearMaterial("main", "SiO2", "Milan")
+        @test_logs @test_throws KeyError NonlinearMaterial("main", "SiO2", "no-such-page")
+        @test RefractiveIndex._similar_pages(db, ("main", "sio2", "Milam"); catalog=:n2)[1] == ("main", "SiO2", "Milam")
+        @test_throws ArgumentError RefractiveIndex._similar_pages(db, ("main", "SiO2", "Milam"); catalog=:x)
+        # An id in both catalogs: each loads its own page
+        @test ("main", "AgBr", "Polyanskiy") in keys(db) && ("main", "AgBr", "Polyanskiy") in keys(db.n2)
+        @test RefractiveMaterial("main", "AgBr", "Polyanskiy") isa RefractiveMaterial
+        @test NonlinearMaterial("main", "AgBr", "Polyanskiy") isa NonlinearMaterial
+
+        # Other copies of the database: without catalog-n2.yml (releases before the n2
+        # database), then with one
+        mktempdir() do dir
+            write(joinpath(dir, "catalog-nk.yml"), """
+                - SHELF: main
+                  content:
+                    - BOOK: Ar
+                      content:
+                        - PAGE: Peck-15C
+                          name: "Peck"
+                          data: main/Ar/nk/Peck-15C.yml
+                """)
+            mkpath(joinpath(dir, "data", "main", "Ar", "nk"))
+            cp(joinpath(db.root, "data", db.nk[("main", "Ar", "Peck-15C")].path), joinpath(dir, "data", "main", "Ar", "nk", "Peck-15C.yml"))
+            old = RefractiveIndex.Database(dir)
+            @test isempty(old.n2) && isempty(keys(old.n2))
+            @test_throws ArgumentError NonlinearMaterial("main", "SiO2", "Milam"; database=old)
+            @test RefractiveMaterial("main", "Ar", "Peck-15C"; database=old)(0.5) == RefractiveMaterial("main", "Ar", "Peck-15C")(0.5)
+
+            write(joinpath(dir, "catalog-n2.yml"), """
+                - DIVIDER: "Research data"
+                - SHELF: main
+                  content:
+                    - BOOK: SiO2
+                      content:
+                        - DIVIDER: "Fused silica"
+                        - PAGE: Milam
+                          name: "Milam"
+                          data: main/SiO2/n2/Milam.yml
+                        - PAGE: Milam fused
+                          name: "with a space"
+                          data: main/SiO2/n2/Milam.yml
+                        - PAGE: bad
+                          name: "unreadable table"
+                          data: main/SiO2/n2/bad.yml
+                        - PAGE: missing
+                          name: "no data file"
+                          data: main/SiO2/n2/missing.yml
+                """)
+            mkpath(joinpath(dir, "data", "main", "SiO2", "n2"))
+            cp(joinpath(db.root, "data", db.n2[("main", "SiO2", "Milam")].path), joinpath(dir, "data", "main", "SiO2", "n2", "Milam.yml"))
+            write(joinpath(dir, "data", "main", "SiO2", "n2", "bad.yml"), """
+                REFERENCES: x
+                DATA:
+                  - type: tabulated n2
+                    data: |
+                        2.0 1.80-17
+                """)
+            small = RefractiveIndex.Database(dir)
+            @test collect(keys(small)) == [("main", "Ar", "Peck-15C")]
+            @test sort!(collect(keys(small.n2))) == [("main", "SiO2", k) for k in ("Milam", "Milam fused", "bad", "missing")]
+            @test NonlinearMaterial("main", "SiO2", "Milam"; database=small)(0.8) == SiO2(0.8)
+            @test NonlinearMaterial("main", "SiO2", "Milam_fused"; database=small).id == ("main", "SiO2", "Milam fused")
+            @test NonlinearMaterial("https://refractiveindex.info/n2?shelf=main&book=SiO2&page=Milam+fused"; database=small).name ==
+                  "SiO2 (with a space)"
+            @test_throws ArgumentError NonlinearMaterial("main", "SiO2", "bad"; database=small)
+            @test occursin("1.80-17", sprint(showerror, try NonlinearMaterial("main", "SiO2", "bad"; database=small) catch e e end))
+            @test_throws ErrorException NonlinearMaterial("main", "SiO2", "missing"; database=small)
+            @test_throws KeyError NonlinearMaterial("main", "SiO2", "Adair"; database=small)
+        end
+
+        # Data files in the format of the database `develop` branch (NOTES); unsorted rows
+        # and repeated wavelengths are handled as for n,k tables
+        mktempdir() do dir
+            path = joinpath(dir, "page.yml")
+            write(path, """
+                REFERENCES: |
+                    Test
+                NOTES: |
+                    Z-scan, 100 fs
+                CONDITIONS:
+                    n2_method: Z-scan
+                    pulse_duration: 100e-15
+                    temperature: 293
+                DATA:
+                  - type: tabulated n2
+                    data: |
+                        1.5 2.0e-20
+                        1.0 3.0e-20
+                        1.0 1.0e-20
+                """)
+            m = RefractiveIndex._load_nonlinear(path, "test")
+            @test m.notes == "Z-scan, 100 fs\n"
+            @test repr(m) == "NonlinearMaterial(<test>)"
+            @test λrange(m) == (1.0, 1.5)
+            @test m(1.0) ≈ 2.0e-20
+            @test m(1.25) ≈ 2.0e-20
+            @test conditions(m) == Dict(:n2_method => "Z-scan", :pulse_duration => 1.0e-13, :temperature => 293)
+        end
+        n2table(type, data) = RefractiveIndex._n2_table([Dict{Symbol, Any}(:type => type, :data => data)])
+        @test n2table("tabulated n2", "1.0 2.0e-20\n")[2] == (1.0, 1.0)
+        @test_throws ArgumentError n2table("tabulated n", "1.0 1.5")
+        @test_throws ArgumentError n2table("tabulated n2", "1.0 1.5 2.0")
+        @test_throws ArgumentError n2table("tabulated n2", "1.0 x")
+        @test_throws ArgumentError RefractiveIndex._n2_table(Dict{Symbol, Any}[])
+    end
+
     @testset "Unit parsing" begin
         MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
         @test MgLiTaO3(450e-9, "m") ≈ 2.2373000025056826
@@ -689,11 +881,30 @@ function check_page(key, database)
     return true
 end
 
+# Load an n2 page and evaluate it at both ends and mid-range: a finite, nonzero value of a
+# plausible size in m²/W (gases ~1e-23, semiconductors up to ~1e-16)
+function check_n2_page(key, database)
+    logs, m = Test.collect_test_logs(min_level=Logging.Warn) do
+        NonlinearMaterial(key...; database)
+    end
+    isempty(logs) || error("logged while loading: ", first(logs).message)
+    isempty(strip(m.reference)) && error("empty REFERENCES")
+    for λ in (λrange(m)..., midrange(λrange(m)))
+        v = m(λ)
+        isfinite(v) && 0 < abs(v) < 1e-14 || error("n2 = $v m²/W at $λ µm")
+    end
+    return true
+end
+
 # Errors in the data files of the pinned database release. Each is reported as Broken;
 # when a database update fixes one, its test reports an Unexpected Pass: remove it here.
 const UPSTREAM_DATA_ERRORS = Set([
     # formula 2 with 4 coefficients (the last one, 1600, is missing); fixed on upstream `develop`
     ("main", "AgGaSe2", "Boyd-o"),
+])
+const UPSTREAM_N2_DATA_ERRORS = Set([
+    # n2 written "1.80-17" (for 1.80e-17); fixed on upstream `develop`
+    ("main", "InP", "Ensley"),
 ])
 
 # Set REFRACTIVEINDEX_DATABASE to the database/ folder of another copy of the database
@@ -715,6 +926,19 @@ const SWEEP_DATABASE = haskey(ENV, "REFRACTIVEINDEX_DATABASE") ?
         catch e
             push!(failures, string(join(key, "/"), ": ", first(split(sprint(showerror, e), '
 '))))
+        end
+    end
+    # The pages of the n2 catalog
+    known_n2 = SWEEP_DATABASE === RefractiveIndex.default_database() ? UPSTREAM_N2_DATA_ERRORS : Set()
+    for key in sort!(collect(keys(SWEEP_DATABASE.n2)))
+        if key in known_n2
+            @test_broken check_n2_page(key, SWEEP_DATABASE)
+            continue
+        end
+        try
+            check_n2_page(key, SWEEP_DATABASE)
+        catch e
+            push!(failures, string("n2 page ", join(key, "/"), ": ", first(split(sprint(showerror, e), '\n'))))
         end
     end
     isempty(failures) || @error "Pages that failed to load or evaluate" failures
