@@ -2,7 +2,8 @@
 
 The `Update database` workflow (`.github/workflows/UpdateDatabase.yml`) checks every week
 for a new release of the [refractiveindex.info database](https://github.com/polyanskiy/refractiveindex.info-database/releases)
-and opens a pull request that runs steps 1–2 and the tests. To do it by hand:
+and opens a pull request that runs steps 1–3 below and the tests, with the results in the
+pull request description. To do it by hand:
 
 1. Instantiate this environment and point `Artifacts.toml` at the new release tag:
    ```

@@ -1,6 +1,7 @@
 name: Update database
 # Every week, check for a new release of the refractiveindex.info database. If there is one,
-# point Artifacts.toml at it, run the tests, and open a pull request.
+# point Artifacts.toml at it, update the table of renamed pages (src/aliases.jl), run the
+# tests, and open a pull request.
 # A pull request opened with the default GITHUB_TOKEN does not start other workflows, so
 # this job runs the tests itself and writes the result into the pull request description.
 on:
@@ -57,6 +58,18 @@ jobs:
           julia --project=deps -e 'using Pkg; Pkg.instantiate()'
           julia --project=deps deps/add_artifact.jl "${{ steps.release.outputs.tag }}"
           git diff --stat
+      - name: Update the table of renamed pages
+        if: steps.release.outputs.tag
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          CURRENT: ${{ steps.release.outputs.current }}
+        run: |
+          UPSTREAM=https://github.com/polyanskiy/refractiveindex.info-database.git
+          git clone --quiet --depth 1 --branch "$CURRENT" "$UPSTREAM" "$RUNNER_TEMP/old"
+          git clone --quiet --depth 1 --branch "$TAG" "$UPSTREAM" "$RUNNER_TEMP/new"
+          julia --project -e 'using Pkg; Pkg.instantiate()'
+          julia --project deps/make_aliases.jl "$RUNNER_TEMP/old/database" "$RUNNER_TEMP/new/database" src/aliases.jl 2>&1 | tee aliases.log
+          git diff --stat src/aliases.jl
       - name: Run the tests
         if: steps.release.outputs.tag
         id: tests
@@ -75,13 +88,20 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git add Artifacts.toml
+          git add Artifacts.toml src/aliases.jl
           git commit -m "Update refractiveindex.info database to $TAG"
           git push origin "$BRANCH"
           {
             echo "Updates the included refractiveindex.info database from $CURRENT to [$TAG](https://github.com/polyanskiy/refractiveindex.info-database/releases/tag/$TAG)."
             echo
             echo "**Tests: $OUTCOME** (run by this workflow; CI does not start on pull requests opened by GitHub Actions — push a commit or close and reopen the pull request to run it)."
+            echo
+            echo '<details><summary>Renamed pages (deps/make_aliases.jl)</summary>'
+            echo
+            echo '```'
+            cat aliases.log || true
+            echo '```'
+            echo '</details>'
             echo
             echo '<details><summary>Test summary</summary>'
             echo
@@ -93,7 +113,7 @@ jobs:
             echo
             echo "Before merging (see deps/README.md):"
             echo "- [ ] Remove pages fixed upstream from \`UPSTREAM_DATA_ERRORS\` (they report an Unexpected Pass)"
-            echo "- [ ] Update test ids for pages renamed upstream, and add aliases for them"
+            echo "- [ ] Check the removed pages that deps/make_aliases.jl could not match (above), and update test ids for renamed pages"
             echo "- [ ] Bump the version in Project.toml and add a NEWS.md entry"
           } > body.md
           gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
