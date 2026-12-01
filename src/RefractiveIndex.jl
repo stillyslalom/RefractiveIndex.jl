@@ -9,7 +9,7 @@ using Unitful: @u_str, uparse, ustrip, AbstractQuantity
 import Base: show
 
 export RefractiveMaterial, dispersion, extinction, permittivity, λrange
-export showmetadata, specifications, properties
+export showmetadata, conditions, properties, specifications
 
 include("database.jl")
 include("dispersionformulas.jl")

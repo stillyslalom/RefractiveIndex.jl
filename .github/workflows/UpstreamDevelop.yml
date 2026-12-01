@@ -1,0 +1,32 @@
+name: Upstream develop
+# Load every page of the upstream database `develop` branch, to catch format changes and
+# data errors before they reach a release. Failures here do not block anything.
+on:
+  schedule:
+    - cron: '0 7 * * 1'  # Mondays
+  workflow_dispatch:
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: polyanskiy/refractiveindex.info-database
+          ref: develop
+          path: upstream
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - name: Check all pages of upstream develop
+        run: |
+          echo "Upstream commit: $(git -C upstream rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          julia --project -e 'using Pkg; Pkg.test()'
+        env:
+          REFRACTIVEINDEX_DATABASE: ${{ github.workspace }}/upstream/database

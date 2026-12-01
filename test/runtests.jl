@@ -14,7 +14,7 @@ end
 
 @testset "RefractiveIndex.jl" begin
     @testset "Measurement conditions" begin
-        specs = specifications(RefractiveMaterial("main", "Ar", "Borzsonyi"))
+        specs = conditions(RefractiveMaterial("main", "Ar", "Borzsonyi"))
         @test specs[:temperature] == 273
         @test specs[:pressure] == 100000
     end
@@ -206,10 +206,8 @@ end
         F1 = RefractiveMaterial("specs", "HIKARI-optical", "F1")
         @test occursin("k: tabulated, 0.33–0.7 µm", repr(MIME"text/plain"(), F1))
         @test occursin("RefractiveMaterial(\"main\", \"Ar\", \"Peck-15C\")", repr(MIME"text/plain"(), [Ar, F1]))
-        @test occursin("
-n: Gases formula, 0.4679–2.0587 µm
-k: none
-", sprint(showmetadata, Ar))
+        @test occursin("\nNotes: 15 °C, 760 torr (101.325 kPa)\nn: Gases formula, 0.4679–2.0587 µm\nk: none\nConditions: ",
+                       sprint(showmetadata, Ar))
     end
 
     @testset "Deprecated fields" begin
@@ -218,19 +216,23 @@ k: none
         @test (@test_deprecated F1.dispersion) === F1.n
         BaF2 = RefractiveMaterial("main", "BaF2", "Bosomworth-5K")
         @test (@test_deprecated BaF2.dispersion) === BaF2.k
+        Ar = RefractiveMaterial("main", "Ar", "Peck-15C")
+        @test (@test_deprecated Ar.comment) == Ar.notes
+        @test (@test_deprecated Ar.specs) == conditions(Ar)
+        @test (@test_deprecated specifications(Ar)) == conditions(Ar)
     end
 
     @testset "Metadata" begin
         Ar = RefractiveMaterial("main", "Ar", "Peck-15C")
         @test occursin("Peck", Ar.reference)
-        @test strip(Ar.comment) == "15 °C, 760 torr (101.325 kPa)"
-        @test specifications(Ar) == Dict(:temperature => 288.15, :pressure => 101325)
+        @test strip(Ar.notes) == "15 °C, 760 torr (101.325 kPa)"
+        @test conditions(Ar) == Dict(:temperature => 288.15, :pressure => 101325)
         @test isempty(properties(Ar))
 
         BAF2 = RefractiveMaterial("specs", "CDGM-optical", "BAF2")
         @test properties(BAF2)[:nd] == 1.569703
         @test properties(BAF2)[:thermal_dispersion][1][:type] == "formula A"
-        @test specifications(BAF2)[:temperature] == 293
+        @test conditions(BAF2)[:temperature] == 293
         @test length(BAF2.data) == 2
 
         # Data file in the format of the database `develop` branch (Nov 2026):
@@ -251,9 +253,9 @@ k: none
                     coefficients: 6.432135E-5 2.8606021E-2 144
                 """)
             m = RefractiveIndex._load_material(path, "test")
-            @test m.comment == "15 °C\n"
+            @test m.notes == "15 °C\n"
             @test startswith(m.reference, "[*J. Opt. Soc. Am.*")
-            @test specifications(m) == Dict(:temperature => 288.15)
+            @test conditions(m) == Dict(:temperature => 288.15)
             @test isempty(properties(m))
             @test m(0.5) ≈ RefractiveMaterial("main", "Ar", "Peck-15C")(0.5)
             @test repr(m) == "RefractiveMaterial(<test>)"
@@ -348,6 +350,15 @@ k: none
         @test MgLiTaO3(1.771653543e-5, "inch") ≈ 2.2373000025056826
         @test MgLiTaO3(450, "nm") ≈ 2.2373000025056826   # integer wavelength
         @test MgLiTaO3(450u"nm") ≈ 2.2373000025056826
+        @test MgLiTaO3(4500, "Å") ≈ 2.2373000025056826
+        # Unit strings from several threads at once (uncached units are parsed under a lock)
+        units = ["mm", "inch", "ft", "nm", "μm", "cm"]
+        vals = Vector{Float64}(undef, 600)
+        Threads.@threads for i in eachindex(vals)
+            u = units[mod1(i, length(units))]
+            vals[i] = MgLiTaO3(ustrip(Float64, uparse(u), 0.45u"μm"), u)
+        end
+        @test all(v -> v ≈ 2.2373000025056826, vals)
     end
 end
 

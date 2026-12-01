@@ -30,6 +30,10 @@
 - **Julia 1.10 or newer** is required (was 1.6, which CI no longer tested).
 - `m.λrange` and `m.dispersion` still work but are deprecated: use `λrange(m)` and
   `m.n`/`m.k`.
+- Names now follow the database: `conditions(m)` replaces `specifications(m)` and the
+  `notes` field replaces `comment` (the `CONDITIONS` and `NOTES` fields of the data files).
+  `showmetadata` prints them as "Conditions" and "Notes". The old names still work but
+  are deprecated.
 - `show(io, m)` prints the call that loads the material, e.g.
   `RefractiveMaterial("main", "Ar", "Peck-15C")`. The REPL display lists the n and k data
   with their ranges.
@@ -59,6 +63,9 @@
   take about 5–6 ns, up from 3 ns, in exchange for the single concrete type.
 
 ### Other changes
+
+- Unit strings (`m(λ, "inch")`) are safe to use from several threads: uncommon units are
+  parsed once under a lock. `"Å"` and `"pm"` are recognized without parsing.
 
 - The location of the included database is looked up when the package is loaded instead
   of when it is precompiled, so a moved depot or a system image (PackageCompiler) still

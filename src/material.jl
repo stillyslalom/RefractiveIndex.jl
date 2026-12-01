@@ -46,12 +46,12 @@ struct RefractiveMaterial
     name::String
     id::NTuple{3, String}             # (shelf, book, page), or empty strings
     reference::String
-    comment::String                   # the NOTES (formerly COMMENTS) field
+    notes::String                     # the NOTES (formerly COMMENTS) field
     n::Union{Nothing, Formula, LinearTable}  # refractive index data, or `nothing`
     k::Union{Nothing, LinearTable}           # extinction coefficient data, or `nothing`
     nrange::Tuple{Float64, Float64}   # wavelength range of `n` in µm (NaN if none)
     krange::Tuple{Float64, Float64}   # wavelength range of `k` in µm (NaN if none)
-    specs::Dict{Symbol, Any}          # CONDITIONS (and legacy SPECS)
+    conditions::Dict{Symbol, Any}     # CONDITIONS (and legacy SPECS)
     properties::Dict{Symbol, Any}     # PROPERTIES
     data::Vector{Dict{Symbol, Any}}   # the raw DATA entries
 end
@@ -144,10 +144,10 @@ function _load_material(path, name, id=("", "", ""))
     end
     reference = _text(yaml, :REFERENCES)
     # The COMMENTS field was renamed to NOTES in the database `develop` branch (Nov 2026)
-    comment = haskey(yaml, :NOTES) ? _text(yaml, :NOTES) : _text(yaml, :COMMENTS)
+    notes = haskey(yaml, :NOTES) ? _text(yaml, :NOTES) : _text(yaml, :COMMENTS)
     # Older database releases store measurement conditions under SPECS; current releases
     # use CONDITIONS (temperature in K, pressure in Pa). Merge both, CONDITIONS winning.
-    specs = merge(_block(yaml, :SPECS), _block(yaml, :CONDITIONS))
+    conditions = merge(_block(yaml, :SPECS), _block(yaml, :CONDITIONS))
     props = _block(yaml, :PROPERTIES)
     data = Dict{Symbol, Any}[Dict{Symbol, Any}(d) for d in something(get(yaml, :DATA, nothing), [])]
     n, nrange, k, krange = try
@@ -155,7 +155,7 @@ function _load_material(path, name, id=("", "", ""))
     catch e
         e isa ArgumentError ? throw(ArgumentError("$path: $(e.msg)")) : rethrow()
     end
-    return RefractiveMaterial(name, id, reference, comment, n, k, nrange, krange, specs, props, data)
+    return RefractiveMaterial(name, id, reference, notes, n, k, nrange, krange, conditions, props, data)
 end
 
 """
@@ -187,11 +187,17 @@ function RefractiveMaterial(url::String; database::Database=default_database())
     RefractiveMaterial(query["shelf"], query["book"], query["page"]; database)
 end
 
-# Fields renamed in v0.6
+# Fields renamed or removed in v0.6
 function Base.getproperty(m::RefractiveMaterial, s::Symbol)
     if s === :λrange
         Base.depwarn("`m.λrange` is deprecated, use `λrange(m)` (or `λrange(m, :n)`, `λrange(m, :k)`).", :getproperty)
         return λrange(m)
+    elseif s === :comment
+        Base.depwarn("`m.comment` is deprecated, use `m.notes`.", :getproperty)
+        return getfield(m, :notes)
+    elseif s === :specs
+        Base.depwarn("`m.specs` is deprecated, use `conditions(m)`.", :getproperty)
+        return getfield(m, :conditions)
     elseif s === :dispersion
         Base.depwarn("`m.dispersion` is deprecated, use `m.n` (refractive index) or `m.k` (extinction coefficient).", :getproperty)
         n = getfield(m, :n)
@@ -224,8 +230,8 @@ end
 """
     showmetadata([io::IO=stdout], rm::RefractiveMaterial)
 
-Prints the metadata for the material `rm` to `io` (the terminal by default). `Comments` shows the `NOTES`
-field of the database file (called `COMMENTS` in database releases up to 2026-05-24).
+Prints the metadata for the material `rm` to `io` (the terminal by default). `Notes` is
+the `NOTES` field of the database file (called `COMMENTS` in releases up to 2026-05-24).
 
 # Examples
 ```julia-repl
@@ -234,43 +240,53 @@ Name: Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)
 Reference: E. R. Peck and D. J. Fisher.
 Dispersion of argon.
 <a href="https://doi.org/10.1364/JOSA.54.001362"><i>J. Opt. Soc. Am.</i> <b>54</b>, 1362-1364 (1964)</a>
-Comments: 15 °C, 760 torr (101.325 kPa)
+Notes: 15 °C, 760 torr (101.325 kPa)
 n: Gases formula, 0.4679–2.0587 µm
 k: none
-Specifications: Dict{Symbol, Any}(:temperature => 288.15, :pressure => 101325)
+Conditions: Dict{Symbol, Any}(:temperature => 288.15, :pressure => 101325)
 ```
 """
 function showmetadata(io::IO, rm::RefractiveMaterial)
     println(io, "Name: ", rm.name)
     println(io, "Reference: ", rstrip(rm.reference))
-    println(io, "Comments: ", rstrip(rm.comment))
+    println(io, "Notes: ", rstrip(rm.notes))
     println(io, "n: ", _describe(rm.n, rm.nrange))
     println(io, "k: ", _describe(rm.k, rm.krange))
-    println(io, "Specifications: ", rm.specs)
+    println(io, "Conditions: ", rm.conditions)
     isempty(rm.properties) || println(io, "Properties: ", rm.properties)
 end
 showmetadata(rm::RefractiveMaterial) = showmetadata(stdout, rm)
 
 """
-    specifications(rm::RefractiveMaterial)
+    conditions(rm::RefractiveMaterial)
 
-Returns a `Dict` containing the measurement specifications for the material `rm`.
+Returns a `Dict` with the measurement conditions of the data of `rm` (the `CONDITIONS`
+block of the database file), e.g. `:temperature` in K and `:pressure` in Pa.
 
 # Examples
 ```julia-repl
 julia> Ar = RefractiveMaterial("main", "Ar", "Borzsonyi");
 
-julia> specs = specifications(Ar)
+julia> conditions(Ar)
 Dict{Symbol, Any} with 2 entries:
   :temperature => 273
   :pressure    => 100000
 ```
 
-Current refractiveindex.info releases give `temperature` in K and `pressure` in Pa
-(the `CONDITIONS` block). Pages from older database releases may instead carry a
-`SPECS` block with unit strings such as `"15 °C"`; both are merged into the result.
+Pages from older database releases may instead carry a `SPECS` block with unit strings
+such as `"15 °C"`; both are merged into the result.
 """
-specifications(rm::RefractiveMaterial) = rm.specs
+conditions(rm::RefractiveMaterial) = getfield(rm, :conditions)
+
+"""
+    specifications(rm::RefractiveMaterial)
+
+Deprecated alias of [`conditions`](@ref), the name used by the database.
+"""
+function specifications(rm::RefractiveMaterial)
+    Base.depwarn("`specifications(m)` is deprecated, use `conditions(m)`.", :specifications)
+    return conditions(rm)
+end
 
 """
     properties(rm::RefractiveMaterial)
@@ -413,9 +429,19 @@ function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physi
 end
 
 # Lengths with units: a Unitful quantity, or a value and a unit string
-const DIM_TO_MICRON = Dict("nm" => 1e-3, "um" => 1.0, "μm" => 1.0, "µm" => 1.0, "mm" => 1e3, "cm" => 1e4, "m" => 1e6)
-_to_micron(dim) = get!(DIM_TO_MICRON, dim) do
-    ustrip(Float64, u"μm", 1.0*uparse(dim))::Float64
+# Common units are in a constant table; others are parsed by Unitful once and cached.
+# The cache is locked, as materials may be evaluated from several threads.
+const DIM_TO_MICRON = Dict("nm" => 1e-3, "um" => 1.0, "μm" => 1.0, "µm" => 1.0, "mm" => 1e3,
+                           "cm" => 1e4, "m" => 1e6, "Å" => 1e-4, "pm" => 1e-6)
+const PARSED_UNITS = Dict{String, Float64}()
+const PARSED_UNITS_LOCK = ReentrantLock()
+
+function _to_micron(dim::AbstractString)
+    f = get(DIM_TO_MICRON, dim, nothing)
+    f === nothing || return f
+    @lock PARSED_UNITS_LOCK get!(PARSED_UNITS, dim) do
+        ustrip(Float64, u"μm", 1.0 * uparse(dim))::Float64
+    end
 end
 
 for f in (:dispersion, :extinction, :permittivity)
