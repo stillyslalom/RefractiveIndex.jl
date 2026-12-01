@@ -41,4 +41,5 @@ The database is currently limited to dispersion and extinction ('n-k') data. Fut
 
 ### Related projects
 Database repository: https://github.com/polyanskiy/refractiveindex.info-database
+
 Python database interface: https://github.com/toftul/refractiveindex
