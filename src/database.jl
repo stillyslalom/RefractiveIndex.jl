@@ -59,8 +59,13 @@ Base.show(io::IO, db::Database) = print(io, "RefractiveIndex.Database(", repr(db
 # `refractiveindex.info-database-2026-05-24`, and its catalog are read when the package is
 # precompiled. Its location is looked up at run time, so a moved depot or a system image
 # still finds it.
-const DB_VERSION = only(filter(d -> isdir(joinpath(artifact"refractiveindex.info", d)),
-                               readdir(artifact"refractiveindex.info")))
+#
+# DB_VERSION is computed with `artifact_hash`/`artifact_path` rather than the `artifact"..."`
+# macro, so that the macro's lookup code is first compiled in the precompile workload and
+# cached (PrecompileTools does not cache code that was compiled before the workload ran).
+const DB_VERSION = let dir = artifact_path(artifact_hash("refractiveindex.info", joinpath(@__DIR__, "..", "Artifacts.toml")))
+    only(filter(d -> isdir(joinpath(dir, d)), readdir(dir)))
+end
 _default_root() = joinpath(artifact"refractiveindex.info", DB_VERSION, "database")
 const DEFAULT_INDEX = CatalogIndex()
 const DEFAULT_DATABASE = Ref{Database}()

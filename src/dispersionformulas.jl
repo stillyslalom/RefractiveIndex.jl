@@ -222,22 +222,38 @@ end
 # Sort a table by wavelength (several database tables are not in order) and average rows
 # that repeat a wavelength (e.g. where two measured ranges were spliced), so the
 # wavelengths are strictly increasing.
-function _clean_table(raw::AbstractMatrix{Float64})
-    if !issorted(@view raw[:, 1])
-        raw = sortslices(raw, dims=1, by=first)
+#
+# Written with concretely typed operations only: `sortslices` and `permutedims` reach
+# methods called on values of type `Any` inside Base, whose precompiled code is discarded
+# when packages that add such methods (e.g. LibGit2, loaded by Revise) are loaded, and then
+# everything that loads a material is compiled again on first use.
+function _clean_table(raw::Matrix{Float64})
+    λ = raw[:, 1]
+    if !issorted(λ)
+        p = sortperm(λ)
+        raw = raw[p, :]
+        λ = λ[p]
     end
-    if any(i -> raw[i, 1] == raw[i+1, 1], 1:size(raw, 1)-1)
-        rows = Vector{Float64}[]
-        i = 1
-        while i <= size(raw, 1)
-            j = i
-            while j < size(raw, 1) && raw[j+1, 1] == raw[i, 1]
-                j += 1
-            end
-            push!(rows, vec(sum(raw[i:j, :], dims=1)) ./ (j - i + 1))
-            i = j + 1
+    nrows, ncols = size(raw)
+    nunique = nrows - count(i -> λ[i] == λ[i+1], 1:nrows-1)
+    nunique == nrows && return raw
+    out = zeros(nunique, ncols)
+    r = 0
+    i = 1
+    while i <= nrows
+        j = i
+        while j < nrows && λ[j+1] == λ[i]
+            j += 1
         end
-        raw = permutedims(reduce(hcat, rows))
+        r += 1
+        for c in 1:ncols
+            s = 0.0
+            for k in i:j
+                s += raw[k, c]
+            end
+            out[r, c] = s / (j - i + 1)
+        end
+        i = j + 1
     end
-    return raw
+    return out
 end

@@ -2,7 +2,7 @@ module RefractiveIndex
 
 using PrecompileTools
 using DelimitedFiles: readdlm
-using Artifacts: @artifact_str
+using Artifacts: @artifact_str, artifact_hash, artifact_path
 using YAML
 using Unitful: @u_str, uparse, ustrip, AbstractQuantity
 
