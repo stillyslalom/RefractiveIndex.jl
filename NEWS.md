@@ -1,0 +1,53 @@
+# RefractiveIndex.jl release notes
+
+## v0.6.0 (unreleased)
+
+### Breaking changes
+
+- **One material per page** ([#15](https://github.com/stillyslalom/RefractiveIndex.jl/issues/15)).
+  `RefractiveMaterial(shelf, book, page)` always returns a single `RefractiveMaterial`.
+  Pages with n and k in separate entries (e.g. n as a formula and k as a table) used to
+  return a `Vector` with one material per entry; their n and k data are now combined.
+  `m.n` and `m.k` hold the refractive index and extinction coefficient data (or `nothing`),
+  each with its own wavelength range. When a page has more than one source for a quantity,
+  the first one is used (e.g. `organic/polyvinylpyrrolidone/Konig` takes n from its formula
+  and k from its n,k table).
+
+  Migration: replace `m[1]`/`m[2]` with `m`, and `extinction(m[2], λ)` with `extinction(m, λ)`.
+- **Wavelength range checks** ([#16](https://github.com/stillyslalom/RefractiveIndex.jl/issues/16)).
+  Dispersion formulas used to be evaluated at any wavelength, while tables threw an error
+  outside their range. Both now throw a `DomainError` outside the range of the data. Pass
+  `extrapolate=true` to `m(λ)`, `dispersion`, `extinction` or `permittivity` to evaluate
+  anyway: formulas are evaluated outside their stated range and tables return their end
+  values. Extrapolated values are not measured data; see the docstring of
+  `RefractiveMaterial`.
+- The type parameters and fields of `RefractiveMaterial` have changed. `m.λrange` and
+  `m.dispersion` still work but are deprecated: use `λrange(m)` and `m.n`/`m.k`.
+- `show(io, m)` prints the call that loads the material, e.g.
+  `RefractiveMaterial("main", "Ar", "Peck-15C")`. The REPL display lists the n and k data
+  with their ranges.
+
+### New features
+
+- `permittivity(m, λ; convention=:physics)`: the complex relative permittivity (n + ik)²,
+  or (n - jk)² with `convention=:engineering`. Uses k = 0 for materials without k data.
+- `λrange(m, quantity=:nk)`: the wavelength range of the n data (`:n`), the k data (`:k`),
+  or where both apply (`:nk`).
+- `dispersion`, `extinction` and `permittivity` accept any `Real` wavelength in µm, a
+  Unitful length, or a value and a unit string, like calling the material.
+- `showmetadata(io, m)` prints to any `IO`.
+
+### Other changes
+
+- BasicInterpolators.jl is no longer a dependency; tables use a built-in linear
+  interpolation.
+
+## v0.5.2
+
+- New `properties(m)` for the `PROPERTIES` block (nd, Vd, glass code, density,
+  thermal dispersion coefficients, ...).
+- Reads the `NOTES` field (renamed from `COMMENTS` in the database `develop` branch).
+- Fixed `NaN` from tables with a single wavelength or with repeated wavelengths.
+- Formula data with too few coefficients throws an `ArgumentError` when loaded.
+- Malformed URLs and missing or unreadable data files throw clear errors.
+- HTTP.jl is no longer a dependency.

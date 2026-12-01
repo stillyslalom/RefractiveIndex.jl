@@ -1,10 +1,9 @@
 name = "RefractiveIndex"
 uuid = "97a43521-7681-4ec2-835f-5b8ab7e7617e"
 authors = ["Alex Ames <alexander.m.ames@gmail.com> and contributors"]
-version = "0.5.2"
+version = "0.6.0-DEV"
 
 [deps]
-BasicInterpolators = "26cce99e-4866-4b6d-ab74-862489e035e0"
 DelimitedFiles = "8bb1440f-4735-579b-a4ab-409b98df4dab"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
@@ -15,7 +14,6 @@ YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 
 [compat]
 Aqua = "0.8"
-BasicInterpolators = "0.6, 0.7"
 DelimitedFiles = "1.0"
 Logging = "<0.0.1, 1"
 Pkg = "1.6"

@@ -2,14 +2,12 @@ using RefractiveIndex
 using Test
 using Logging
 using Aqua
+using Unitful
 
-function midrange(material)
-    λmin, λmax = material.λrange
-    return λmin + 0.5(λmax - λmin)
-end
+midrange((λmin, λmax)) = λmin + 0.5(λmax - λmin)
 
 function testRM(material, n_ref)
-    n = material(midrange(material))
+    n = material(midrange(λrange(material, :n)))
     # Compare only fractional parts
     isapprox(n_ref % 1, n % 1, rtol=1e-3)
 end
@@ -55,13 +53,6 @@ end
         @test testRM(RefractiveMaterial("main", "ZnO", "Stelling"), 1.5970)
     end
 
-    @testset "Multiple dispersion data entries" begin # (https://github.com/stillyslalom/RefractiveIndex.jl/issues/14)
-        # Hikari-F1 (Polynomial, TabulatedK)
-        HikariF1 = @test_nowarn RefractiveMaterial("specs", "HIKARI-optical", "F1") 
-        @test length(HikariF1) == 2
-        @test isapprox(extinction(HikariF1[2], 0.35), 4.5265e-7, rtol=1e-3)
-    end
-
     @testset "Reference values (toftul/refractiveindex)" begin
         # Values from the test suite of the Python package (https://github.com/toftul/refractiveindex),
         # at the wavelength (µm) given; one per dispersion formula plus tabulated data
@@ -72,15 +63,119 @@ end
             (("main", "BeAl2O4", "Walling-α"),  0.5, 1.74856,  1e-4),  # formula 4
             (("main", "SiC", "Shaffer"),        0.5, 2.6906,   1e-3),  # formula 5
             (("main", "Ar", "Bideau-Mehu"),     0.5, 1.000283, 1e-5),  # formula 6
-            (("main", "Si", "Edwards"),         2.0, 3.45229,  1e-4),  # formula 7
+            # toftul evaluates formulas outside their range; 2.0 µm is below this one's (2.4373 µm)
+            (("main", "Si", "Edwards"),         2.0, 3.45229,  1e-4),  # formula 7, extrapolated
             (("main", "AgBr", "Schröter"),      0.5, 2.30945,  1e-4),  # formula 8
             (("organic", "urea", "Rosker-e"),   0.5, 1.61670,  1e-4),  # formula 9
         ]
-            @test RefractiveMaterial(key...)(λ) ≈ n_ref atol=atol
+            @test RefractiveMaterial(key...)(λ; extrapolate=(key[2] == "Si")) ≈ n_ref atol=atol
         end
-        SiO_n, SiO_k = RefractiveMaterial("main", "SiO", "Hass")  # separate tabulated n and k
-        @test SiO_n(0.6) ≈ 1.96553846 atol=1e-7
-        @test extinction(SiO_k, 0.6) ≈ 0.001 atol=1e-7
+        SiO = RefractiveMaterial("main", "SiO", "Hass")
+        @test SiO(0.6) ≈ 1.96553846 atol=1e-7
+        @test extinction(SiO, 0.6) ≈ 0.001 atol=1e-7
+        @test permittivity(SiO, 0.6) ≈ 3.8633404437869827 + 0.003931076923076923im
+    end
+
+    @testset "Combined n and k data (#15)" begin
+        # n as a formula, k as a table, with different ranges
+        F1 = RefractiveMaterial("specs", "HIKARI-optical", "F1")
+        @test F1 isa RefractiveMaterial
+        @test F1.n isa RefractiveIndex.Polynomial
+        @test F1.k isa RefractiveIndex.TabulatedK
+        @test λrange(F1, :n) == (0.4, 0.7)
+        @test λrange(F1, :k) == (0.33, 0.7)
+        @test λrange(F1) == (0.4, 0.7)
+        @test extinction(F1, 0.35) ≈ 4.5265e-7 rtol=1e-3
+        @test_throws DomainError F1(0.35)  # k data only at 0.35 µm
+        @test_throws DomainError permittivity(F1, 0.35)
+
+        # Formula and tabulated n,k: n from the formula, k from the table
+        PVP = RefractiveMaterial("organic", "polyvinylpyrrolidone", "Konig")
+        @test PVP.n isa RefractiveIndex.Cauchy
+        @test PVP(0.5) ≈ 1.5151 + 0.00279 * 0.5^-2 + 5.0756e-4 * 0.5^-4
+        @test extinction(PVP, 0.5) == 0.0026427
+
+        # n only: k = 0 in the permittivity, extinction throws
+        Ar = RefractiveMaterial("main", "Ar", "Peck-15C")
+        @test Ar.k === nothing
+        @test permittivity(Ar, 0.5) == complex(Ar(0.5)^2)
+        @test_throws ArgumentError extinction(Ar, 0.5)
+        @test_throws ArgumentError λrange(Ar, :k)
+        @test λrange(Ar) == λrange(Ar, :n) == (0.4679, 2.0587)
+
+        # k only: n and permittivity throw, λrange gives the k range
+        BaF2 = RefractiveMaterial("main", "BaF2", "Bosomworth-5K")
+        @test BaF2.n === nothing
+        @test_throws ArgumentError BaF2(100.0)
+        @test_throws ArgumentError permittivity(BaF2, 100.0)
+        @test λrange(BaF2) == λrange(BaF2, :k)
+
+        # n and k ranges that do not overlap
+        J = RefractiveMaterial("specs", "HIKARI-optical", "J-SF03HS")
+        @test_throws ArgumentError λrange(J)
+        @test_throws ArgumentError λrange(J, :x)
+    end
+
+    @testset "Wavelength range and extrapolation (#16)" begin
+        Si = RefractiveMaterial("main", "Si", "Edwards")  # formula
+        λmin, λmax = λrange(Si)
+        @test_throws DomainError Si(100.0)
+        @test_throws DomainError Si(λmin - 0.01)
+        @test Si(λmin) isa Float64 && Si(λmax) isa Float64
+        @test Si(λmax * (1 + 1e-12)) ≈ Si(λmax)  # rounding at the ends is accepted
+        @test Si(100.0; extrapolate=true) ≈ 3.2374297894136768
+        @test dispersion(Si, 100.0; extrapolate=true) == Si(100.0; extrapolate=true)
+        @test Si(100u"μm"; extrapolate=true) == Si(100.0; extrapolate=true)
+        @test Si(1e-4, "m"; extrapolate=true) == Si(100.0; extrapolate=true)
+
+        SiO = RefractiveMaterial("main", "SiO", "Hass")  # tables: held at the end values
+        λmin, λmax = λrange(SiO, :n)
+        @test_throws DomainError SiO(100.0)
+        @test_throws DomainError extinction(SiO, 100.0)
+        @test SiO(100.0; extrapolate=true) == SiO(λmax)
+        @test SiO(0.1; extrapolate=true) == SiO(λmin)
+        @test extinction(SiO, 100.0; extrapolate=true) == extinction(SiO, λrange(SiO, :k)[2])
+        @test permittivity(SiO, 100.0; extrapolate=true) == permittivity(SiO, λmax)
+        @test_throws DomainError SiO(NaN)
+
+        # A unit conversion that rounds just outside the range is accepted
+        MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
+        @test MgLiTaO3(450u"nm") ≈ MgLiTaO3(0.45)
+    end
+
+    @testset "Permittivity conventions" begin
+        SiO = RefractiveMaterial("main", "SiO", "Hass")
+        n, k = SiO(0.6), extinction(SiO, 0.6)
+        @test permittivity(SiO, 0.6) == (n + im * k)^2
+        @test permittivity(SiO, 0.6; convention=:physics) == (n + im * k)^2
+        @test permittivity(SiO, 0.6; convention=:engineering) == (n - im * k)^2
+        @test imag(permittivity(SiO, 0.6)) > 0
+        @test permittivity(SiO, 600u"nm") == permittivity(SiO, 0.6)
+        @test permittivity(SiO, 600, "nm") ≈ permittivity(SiO, 0.6)
+        @test_throws ArgumentError permittivity(SiO, 0.6; convention=:other)
+    end
+
+    @testset "Display" begin
+        Ar = RefractiveMaterial("main", "Ar", "Peck-15C")
+        @test repr(Ar) == "RefractiveMaterial(\"main\", \"Ar\", \"Peck-15C\")"
+        @test eval(Meta.parse(repr(Ar)))(0.5) == Ar(0.5)
+        @test repr(MIME"text/plain"(), Ar) ==
+              "Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)\n  n: Gases formula, 0.4679–2.0587 µm\n  k: none"
+        F1 = RefractiveMaterial("specs", "HIKARI-optical", "F1")
+        @test occursin("k: tabulated, 0.33–0.7 µm", repr(MIME"text/plain"(), F1))
+        @test occursin("RefractiveMaterial(\"main\", \"Ar\", \"Peck-15C\")", repr(MIME"text/plain"(), [Ar, F1]))
+        @test occursin("
+n: Gases formula, 0.4679–2.0587 µm
+k: none
+", sprint(showmetadata, Ar))
+    end
+
+    @testset "Deprecated fields" begin
+        F1 = RefractiveMaterial("specs", "HIKARI-optical", "F1")
+        @test (@test_deprecated F1.λrange) == λrange(F1)
+        @test (@test_deprecated F1.dispersion) === F1.n
+        BaF2 = RefractiveMaterial("main", "BaF2", "Bosomworth-5K")
+        @test (@test_deprecated BaF2.dispersion) === BaF2.k
     end
 
     @testset "Metadata" begin
@@ -91,10 +186,10 @@ end
         @test isempty(properties(Ar))
 
         BAF2 = RefractiveMaterial("specs", "CDGM-optical", "BAF2")
-        @test length(BAF2) == 2
-        @test properties(BAF2[1])[:nd] == 1.569703
-        @test properties(BAF2[1]) === properties(BAF2[2])
-        @test specifications(BAF2[1])[:temperature] == 293
+        @test properties(BAF2)[:nd] == 1.569703
+        @test properties(BAF2)[:thermal_dispersion][1][:type] == "formula A"
+        @test specifications(BAF2)[:temperature] == 293
+        @test length(BAF2.data) == 2
 
         # Data file in the format of the database `develop` branch (Nov 2026):
         # COMMENTS renamed to NOTES, Markdown text, empty fields
@@ -114,17 +209,13 @@ end
                     coefficients: 6.432135E-5 2.8606021E-2 144
                 """)
             m = RefractiveIndex._load_material(path, "test")
-            @test m.comment == "15 °C
-"
+            @test m.comment == "15 °C\n"
             @test startswith(m.reference, "[*J. Opt. Soc. Am.*")
             @test specifications(m) == Dict(:temperature => 288.15)
             @test isempty(properties(m))
             @test m(0.5) ≈ RefractiveMaterial("main", "Ar", "Peck-15C")(0.5)
+            @test repr(m) == "RefractiveMaterial(<test>)"
         end
-
-        # Old 7-argument constructor still works
-        m = RefractiveMaterial(Ar.name, Ar.reference, Ar.comment, Ar.dispersion, Ar.λrange, Ar.specs, Ar.data)
-        @test isempty(properties(m)) && m(0.5) == Ar(0.5)
     end
 
     @testset "URLs" begin
@@ -142,42 +233,54 @@ end
     end
 
     @testset "Table and formula edge cases" begin
+        clean = RefractiveIndex._clean_table
+        table(raw) = (r = clean(raw); RefractiveIndex.LinearTable(r[:, 1], r[:, 2]))
         # Single wavelength
         CR39 = RefractiveMaterial("other", "CR-39", "mono")
         @test CR39(0.58929) == 1.452
+        @test λrange(CR39) == (0.58929, 0.58929)
+        @test_throws DomainError CR39(0.6)
+        @test CR39(0.6; extrapolate=true) == 1.452
         # Repeated wavelength at the start of the table: rows are averaged
-        T = RefractiveIndex.TabulatedN([0.3 1.0; 0.3 2.0; 0.4 3.0])
-        @test T.n(0.3) == 1.5
-        @test T.n(0.35) ≈ 2.25
+        T = table([0.3 1.0; 0.3 2.0; 0.4 3.0])
+        @test T(0.3) == 1.5
+        @test T(0.35) ≈ 2.25
+        @test T(0.4) == 3.0
         # Unsorted rows
-        @test RefractiveIndex.TabulatedN([0.4 3.0; 0.3 1.0]).n(0.35) ≈ 2.0
+        @test table([0.4 3.0; 0.3 1.0])(0.35) ≈ 2.0
         # Truncated coefficient lists are rejected at load time
         bad = Dict{Symbol, Any}(:type => "formula 2", :wavelength_range => "0.7 13.5",
                                 :coefficients => "3.6453 2.2057 0.1879 1.8377")
-        @test_throws ArgumentError RefractiveIndex.DispersionFormula(bad)
+        @test_throws ArgumentError RefractiveIndex._sources([bad])
         bad[:coefficients] *= " 1600"
-        @test RefractiveIndex.DispersionFormula(bad)[1] isa RefractiveIndex.Sellmeier2
+        @test RefractiveIndex._sources([bad])[1] isa RefractiveIndex.Sellmeier2
+        @test_throws ArgumentError RefractiveIndex._sources([Dict{Symbol, Any}(:type => "tabulated n2", :data => "1 2")])
+        @test_throws ArgumentError RefractiveIndex._sources(Dict{Symbol, Any}[])
     end
 
     @testset "Unit parsing" begin
         MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
         @test MgLiTaO3(450e-9, "m") ≈ 2.2373000025056826
         @test MgLiTaO3(1.771653543e-5, "inch") ≈ 2.2373000025056826
+        @test MgLiTaO3(450, "nm") ≈ 2.2373000025056826   # integer wavelength
+        @test MgLiTaO3(450u"nm") ≈ 2.2373000025056826
     end
 end
 
-# Load every page and evaluate it mid-range. Errors if the page has no reference,
-# logs a warning while loading (e.g. a duplicate YAML key), or gives a non-finite value.
+# Load every page and evaluate its n and k data mid-range. Errors if the page has no
+# reference, logs a warning while loading (e.g. a duplicate YAML key), or gives a
+# non-finite value.
 function check_page(key)
-    logs, ms = Test.collect_test_logs(min_level=Logging.Warn) do
+    logs, m = Test.collect_test_logs(min_level=Logging.Warn) do
         RefractiveMaterial(key...)
     end
     isempty(logs) || error("logged while loading: ", first(logs).message)
-    for m in (ms isa AbstractVector ? ms : [ms])
-        isempty(strip(m.reference)) && error("empty REFERENCES")
-        λ = midrange(m)
-        v = m.dispersion isa RefractiveIndex.TabulatedK ? extinction(m, λ) : m(λ)
-        isfinite(v) || error("non-finite value $v at $λ µm")
+    isempty(strip(m.reference)) && error("empty REFERENCES")
+    for (has, f, q) in ((m.n !== nothing, dispersion, :n), (m.k !== nothing, extinction, :k))
+        has || continue
+        λ = midrange(λrange(m, q))
+        v = f(m, λ)
+        isfinite(v) || error("non-finite $q = $v at $λ µm")
     end
     return true
 end
@@ -210,4 +313,3 @@ end
 @testset "Aqua" begin
     Aqua.test_all(RefractiveIndex; ambiguities=false)
 end
-

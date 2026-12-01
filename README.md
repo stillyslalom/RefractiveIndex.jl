@@ -7,9 +7,13 @@
 Provides an offline interface to [refractiveindex.info](http://refractiveindex.info).
 
 ### Examples
-```
+```julia
+julia> using RefractiveIndex
+
 julia> MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
-Mg-LiTaO3 (Moutzouris et al. 2011: n(o) 0.450–1.551 µm; 8 mol.% Mg) - Polynomial
+Mg-LiTaO3 (Moutzouris et al. 2011: n(o) 0.450–1.551 µm; 8 mol.% Mg)
+  n: Polynomial formula, 0.45–1.551 µm
+  k: none
 
 julia> MgLiTaO3(0.45) # default unit is microns
 2.2373000025056826
@@ -23,19 +27,34 @@ julia> MgLiTaO3(450e-9, "m") # strings can be used to specify units (parsing is 
 2.2373000025056826
 
 julia> Ar = RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=Ar&page=Peck-15C")
-Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C) - Gases
+Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)
+  n: Gases formula, 0.4679–2.0587 µm
+  k: none
 
 julia> Ar(532, "nm")
 1.0002679711455778
 ```
 
-In the case of database entries with multiple types of dispersion data (e.g. both raw dispersion data and dispersion formula coefficients), a vector of `RefractiveMaterial`s is returned for each data type:
+Pages with both refractive index (n) and extinction coefficient (k) data load as a single material, even when n and k come from separate entries with different wavelength ranges:
 ```julia
-julia> RefractiveMaterial("specs", "HIKARI-optical", "F1")
-2-element Vector{RefractiveMaterial}:
- HIKARI-F (F1) - Polynomial
- HIKARI-F (F1) - TabulatedK
- ```
+julia> SiO = RefractiveMaterial("main", "SiO", "Hass")
+SiO (Hass and Salzberg 1954: n,k 0.24–14.0 µm)
+  n: tabulated, 0.24–14.0 µm
+  k: tabulated, 0.24–14.0 µm
+
+julia> SiO(0.6), extinction(SiO, 0.6)
+(1.9655384615384617, 0.001)
+
+julia> permittivity(SiO, 0.6) # (n + ik)²; use convention=:engineering for (n - jk)²
+3.8633404437869827 + 0.003931076923076923im
+
+julia> F1 = RefractiveMaterial("specs", "HIKARI-optical", "F1");
+
+julia> λrange(F1, :n), λrange(F1, :k), λrange(F1) # n range, k range, overlap (µm)
+((0.4, 0.7), (0.33, 0.7), (0.4, 0.7))
+```
+
+Wavelengths outside the range of the data throw a `DomainError`. `extrapolate=true` evaluates them anyway (formulas outside their stated range; tables held at their end values). Extrapolated values are not measured data and can be far off; check them before relying on them.
 
 The database is currently limited to dispersion and extinction ('n-k') data. Future versions of the package may include the new [n₂](https://refractiveindex.info/n2) (nonlinear index) database - please file an issue if this functionality is important to you.
 

@@ -112,19 +112,33 @@ end
 
 abstract type Tabulated <: DispersionFormula end
 
-# _linear_itp(knots, values) = extrapolate(interpolate((deduplicate_knots!(knots),), values, Gridded(Linear())), Throw())
-# const ITP_TYPE = typeof(_linear_itp([1.0, 2.0], [1.0, 2.0]))
-_linear_itp(knots, values) = LinearInterpolator(knots, values, WeakBoundaries())
-const ITP_TYPE = LinearInterpolator{Float64, WeakBoundaries}
+"""
+    LinearTable(x, y)
 
-function _fix_sorting(raw)
-    # several entries are not sorted by wavelength, so we need to sort them
-    if !issorted(@views raw[:, 1])
+Piecewise-linear interpolation of `y` over strictly increasing `x`. Outside the table it
+returns the end values; range checks are done by the caller.
+"""
+struct LinearTable
+    x::Vector{Float64}
+    y::Vector{Float64}
+end
+
+function (t::LinearTable)(x0::Float64)
+    x, y = t.x, t.y
+    i = searchsortedlast(x, x0)
+    i < 1 && return @inbounds y[1]
+    i >= length(x) && return @inbounds y[end]
+    @inbounds xa, xb, ya, yb = x[i], x[i+1], y[i], y[i+1]
+    return ya + (yb - ya) * ((x0 - xa) / (xb - xa))
+end
+
+# Sort a table by wavelength (several database tables are not in order) and average rows
+# that repeat a wavelength (e.g. where two measured ranges were spliced), so the
+# wavelengths are strictly increasing.
+function _clean_table(raw::AbstractMatrix{Float64})
+    if !issorted(@view raw[:, 1])
         raw = sortslices(raw, dims=1, by=first)
     end
-
-    # Some tables repeat a wavelength (e.g. where two measured ranges were spliced).
-    # A zero-width interval gives NaN at that wavelength, so average the repeated rows.
     if any(i -> raw[i, 1] == raw[i+1, 1], 1:size(raw, 1)-1)
         rows = Vector{Float64}[]
         i = 1
@@ -138,47 +152,18 @@ function _fix_sorting(raw)
         end
         raw = permutedims(reduce(hcat, rows))
     end
-
-    # A table with a single wavelength (e.g. other/CR-39/mono, specs/SCHOTT-misc/DURAN)
-    # is valid only at that wavelength. Add a second knot one ulp above it.
-    if size(raw, 1) == 1
-        raw = [raw; nextfloat(raw[1, 1]) raw[1:1, 2:end]]
-    end
-
     return raw
 end
 
-struct TabulatedNK <: Tabulated
-    n::ITP_TYPE
-    k::ITP_TYPE
-end
-
-function TabulatedNK(raw::Matrix{Float64})
-    raw = _fix_sorting(raw)
-    λ = raw[:, 1]
-    n = raw[:, 2]
-    k = raw[:, 3]
-    TabulatedNK(_linear_itp(λ, n), _linear_itp(λ, k))
-end
-
+"Refractive index `n` from tabulated data."
 struct TabulatedN <: Tabulated
-    n::ITP_TYPE
+    n::LinearTable
 end
 
-function TabulatedN(raw::Matrix{Float64})
-    raw = _fix_sorting(raw)
-    λ = raw[:, 1]
-    n = raw[:, 2]
-    TabulatedN(_linear_itp(λ, n))
-end
-
+"Extinction coefficient `k` from tabulated data."
 struct TabulatedK <: Tabulated
-    k::ITP_TYPE
+    k::LinearTable
 end
 
-function TabulatedK(raw::Matrix{Float64})
-    raw = _fix_sorting(raw)
-    λ = raw[:, 1]
-    k = raw[:, 2]
-    TabulatedK(_linear_itp(λ, k))
-end
+(t::TabulatedN)(λ) = t.n(λ)
+(t::TabulatedK)(λ) = t.k(λ)
