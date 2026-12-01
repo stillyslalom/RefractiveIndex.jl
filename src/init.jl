@@ -10,7 +10,8 @@ function _init_cache()
                 for page in book["content"]
                     haskey(page, "DIVIDER") && continue
                     pagename = string(page["PAGE"])
-                    RI_LIB[(shelfname, bookname, pagename)] = (name = page["name"], path=page["data"])
+                    # Some pages are listed twice in a book; keep the first entry
+                    get!(RI_LIB, (shelfname, bookname, pagename), (name = page["name"], path=page["data"]))
                 end
             end
         end

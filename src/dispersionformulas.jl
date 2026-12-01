@@ -123,11 +123,26 @@ function _fix_sorting(raw)
         raw = sortslices(raw, dims=1, by=first)
     end
 
-    # workaround for two bad entries with only one wavelength:
-    # ("other", "CR-39", "poly") => (name = "Polymer; n 0.58929 µm", path = "other/commercial plastics/CR-39/poly.yml")
-    # ("other", "CR-39", "mono") => (name = "Monomer; n 0.58929 µm", path = "other/commercial plastics/CR-39/mono.yml")
+    # Some tables repeat a wavelength (e.g. where two measured ranges were spliced).
+    # A zero-width interval gives NaN at that wavelength, so average the repeated rows.
+    if any(i -> raw[i, 1] == raw[i+1, 1], 1:size(raw, 1)-1)
+        rows = Vector{Float64}[]
+        i = 1
+        while i <= size(raw, 1)
+            j = i
+            while j < size(raw, 1) && raw[j+1, 1] == raw[i, 1]
+                j += 1
+            end
+            push!(rows, vec(sum(raw[i:j, :], dims=1)) ./ (j - i + 1))
+            i = j + 1
+        end
+        raw = permutedims(reduce(hcat, rows))
+    end
+
+    # A table with a single wavelength (e.g. other/CR-39/mono, specs/SCHOTT-misc/DURAN)
+    # is valid only at that wavelength. Add a second knot one ulp above it.
     if size(raw, 1) == 1
-        raw = [raw; raw]
+        raw = [raw; nextfloat(raw[1, 1]) raw[1:1, 2:end]]
     end
 
     return raw
