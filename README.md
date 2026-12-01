@@ -38,3 +38,7 @@ julia> RefractiveMaterial("specs", "HIKARI-optical", "F1")
  ```
 
 The database is currently limited to dispersion and extinction ('n-k') data. Future versions of the package may include the new [n₂](https://refractiveindex.info/n2) (nonlinear index) database - please file an issue if this functionality is important to you.
+
+### Related projects
+Database repository: https://github.com/polyanskiy/refractiveindex.info-database
+Python database interface: https://github.com/toftul/refractiveindex
