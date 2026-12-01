@@ -53,6 +53,17 @@
 - `dispersion`, `extinction` and `permittivity` accept any `Real` wavelength in µm, a
   Unitful length, or a value and a unit string, like calling the material.
 - `showmetadata(io, m)` prints to any `IO`.
+- **Spectral units.** `m(x)`, `dispersion`, `extinction` and `permittivity` accept a photon
+  energy, frequency or wavenumber instead of a wavelength, converted to the vacuum
+  wavelength λ = hc/E = c/f = 1/ν̃ with the exact SI values of h and c: Unitful quantities
+  (`m(2u"eV")`, `m(500u"THz")`, `m(16000u"cm^-1")`, any unit of energy, frequency or
+  inverse length) or unit strings (`m(2, "eV")`, `"meV"`, `"THz"`, `"GHz"`, `"PHz"`,
+  `"Hz"`, `"cm-1"`, `"cm^-1"`, `"1/cm"`, or anything Unitful parses to such a unit). As
+  for lengths, this is allocation-free. Angular frequencies and wavenumbers (`rad/s`,
+  `rad/m`, `Hz2π`, `rps`, ...) throw an `ArgumentError`: Unitful treats `rad` as
+  dimensionless, so ω would be taken as f and give a wavelength off by 2π. Quantities of
+  any other dimension (e.g. `m(2, "kg")`) also throw an `ArgumentError`, instead of a
+  Unitful `DimensionError`.
 
 ### Performance
 

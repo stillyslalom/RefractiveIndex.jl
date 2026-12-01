@@ -68,6 +68,13 @@ another one. Call the material at a wavelength to get n:
     m(λ)                         # λ in µm
     m(λ_with_units)              # any Unitful.jl length
     m(λ, "nm")                   # value and unit string
+    m(2u"eV"), m(2, "eV")        # photon energy, frequency (THz) or wavenumber (cm⁻¹)
+
+A photon energy E, frequency f or wavenumber ν̃ (a Unitful quantity, or a unit string
+such as `"eV"`, `"meV"`, `"THz"`, `"Hz"`, `"cm-1"`, `"cm^-1"` or `"1/cm"`) is converted to
+the vacuum wavelength λ = hc/E = c/f = 1/ν̃. Angular frequencies are rejected: Unitful.jl
+treats `rad` as dimensionless, so ω in rad/s cannot be told apart from f in Hz; pass
+f = ω/2π instead.
 
 See also [`dispersion`](@ref), [`extinction`](@ref), [`permittivity`](@ref) and
 [`λrange`](@ref).
@@ -367,6 +374,12 @@ Returns the refractive index of the material `m` at the wavelength `λ` (in µm,
 length). Same as `m(λ)`. Throws an `ArgumentError` if `m` has no refractive index data and
 a `DomainError` if `λ` is outside its range, unless `extrapolate=true` (see
 [`RefractiveMaterial`](@ref) for the caveats).
+
+`λ` may also be a value and a unit string (`dispersion(m, 532, "nm")`), or a photon energy,
+frequency or wavenumber, as a Unitful quantity or with a unit string
+(`dispersion(m, 2u"eV")`, `dispersion(m, 500, "THz")`, `dispersion(m, 20000, "cm-1")`),
+converted to the vacuum wavelength. The same holds for [`extinction`](@ref) and
+[`permittivity`](@ref).
 """
 function dispersion(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false)
     n = m.n
@@ -428,26 +441,6 @@ function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physi
     return ñ * ñ
 end
 
-# Lengths with units: a Unitful quantity, or a value and a unit string
-# Common units are in a constant table; others are parsed by Unitful once and cached.
-# The cache is locked, as materials may be evaluated from several threads.
-const DIM_TO_MICRON = Dict("nm" => 1e-3, "um" => 1.0, "μm" => 1.0, "µm" => 1.0, "mm" => 1e3,
-                           "cm" => 1e4, "m" => 1e6, "Å" => 1e-4, "pm" => 1e-6)
-const PARSED_UNITS = Dict{String, Float64}()
-const PARSED_UNITS_LOCK = ReentrantLock()
-
-function _to_micron(dim::AbstractString)
-    f = get(DIM_TO_MICRON, dim, nothing)
-    f === nothing || return f
-    @lock PARSED_UNITS_LOCK get!(PARSED_UNITS, dim) do
-        ustrip(Float64, u"μm", 1.0 * uparse(dim))::Float64
-    end
-end
-
-for f in (:dispersion, :extinction, :permittivity)
-    @eval $f(m::RefractiveMaterial, λ::AbstractQuantity; kw...) = $f(m, ustrip(Float64, u"μm", λ); kw...)
-    @eval $f(m::RefractiveMaterial, λ::Real, unit::AbstractString; kw...) = $f(m, λ * _to_micron(unit); kw...)
-end
-
+# Methods for wavelengths with units (Unitful quantities, unit strings) are in units.jl
 (m::RefractiveMaterial)(λ; kw...) = dispersion(m, λ; kw...)
 (m::RefractiveMaterial)(λ, unit::AbstractString; kw...) = dispersion(m, λ, unit; kw...)

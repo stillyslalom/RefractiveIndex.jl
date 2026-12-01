@@ -4,7 +4,7 @@ using PrecompileTools
 using DelimitedFiles: readdlm
 using Artifacts: @artifact_str, artifact_hash, artifact_path
 using YAML
-using Unitful: @u_str, uparse, ustrip, AbstractQuantity
+using Unitful: Unitful, @u_str, uparse, ustrip, unit, dimension, NoDims, AbstractQuantity
 
 import Base: show
 
@@ -15,6 +15,7 @@ include("database.jl")
 include("dispersionformulas.jl")
 include("url.jl")
 include("material.jl")
+include("units.jl")
 
 # Pages of the included database by (shelf, book, page), for code that lists them.
 # Same as `keys(default_database())`.

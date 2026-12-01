@@ -26,6 +26,9 @@ julia> MgLiTaO3(450u"nm") # auto-conversion from generic Unitful.jl length units
 julia> MgLiTaO3(450e-9, "m") # strings can be used to specify units (parsing is cached)
 2.2373000025056826
 
+julia> MgLiTaO3(2.5u"eV"), MgLiTaO3(20000, "cm-1") # photon energy, frequency or wavenumber
+(2.2122670410362435, 2.210467372618741)
+
 julia> Ar = RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=Ar&page=Peck-15C")
 Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)
   n: Gases formula, 0.4679–2.0587 µm

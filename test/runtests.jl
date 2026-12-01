@@ -344,6 +344,108 @@ end
         @test_throws ArgumentError RefractiveIndex._sources(Dict{Symbol, Any}[])
     end
 
+    @testset "Spectral units (photon energy, frequency, wavenumber)" begin
+        RI = RefractiveIndex
+        # Constants from the exact SI values: hc/e in eV⋅µm, c in µm⋅THz
+        @test RI.HC_EV_UM == Float64(big"6.62607015e-34" * 299792458 / big"1.602176634e-19" * 10^6)
+        @test RI.C_UM_THZ == 299.792458
+
+        # The same wavelength as a length, photon energy E = hc/λ, frequency f = c/λ and
+        # wavenumber 1/λ, with Unitful and with unit strings
+        energy(λ) = uconvert(u"eV", Unitful.h * Unitful.c0 / λ)
+        freq(λ) = uconvert(u"THz", Unitful.c0 / λ)
+        wavenumber(λ) = uconvert(u"cm^-1", 1 / λ)
+        mats = [RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o"),    # formula
+                RefractiveMaterial("main", "SiO", "Hass"),                     # tables n, k
+                RefractiveMaterial("specs", "HIKARI-optical", "F1"),           # formula n, table k
+                RefractiveMaterial("main", "Ar", "Peck-15C")]                  # gas
+        for m in mats, λ in range(λrange(m)..., length=5)[2:4]
+            λu = λ * u"μm"
+            n = m(λ)
+            for x in (energy(λu), freq(λu), wavenumber(λu), uconvert(u"J", energy(λu)),
+                      uconvert(u"meV", energy(λu)), uconvert(u"PHz", freq(λu)), uconvert(u"m^-1", wavenumber(λu)))
+                @test m(x) ≈ n rtol=1e-12
+                @test dispersion(m, x) ≈ n rtol=1e-12
+                @test permittivity(m, x) ≈ permittivity(m, λ) rtol=1e-12
+                m.k === nothing || @test extinction(m, x) ≈ extinction(m, λ) rtol=1e-12
+                # The same value with a unit string
+                @test m(ustrip(x), string(unit(x))) ≈ n rtol=1e-12
+            end
+            for (x, u) in ((ustrip(energy(λu)), "eV"), (ustrip(freq(λu)), "THz"),
+                           (ustrip(wavenumber(λu)), "cm-1"), (ustrip(wavenumber(λu)), "1/cm"),
+                           (ustrip(wavenumber(λu)), "cm⁻¹"), (1e3 * ustrip(freq(λu)), "GHz"),
+                           (1e12 * ustrip(freq(λu)), "Hz"))
+                @test m(x, u) ≈ n rtol=1e-12
+                @test permittivity(m, x, u) ≈ permittivity(m, λ) rtol=1e-12
+                m.k === nothing || @test extinction(m, x, u) ≈ extinction(m, λ) rtol=1e-12
+            end
+        end
+        # Round numbers: E [eV] = 1.2398419843320025 / λ [µm]
+        MgLiTaO3 = mats[1]
+        @test MgLiTaO3(2u"eV") == MgLiTaO3(2, "eV") == MgLiTaO3(2000, "meV") == MgLiTaO3(RI.HC_EV_UM / 2)
+        @test MgLiTaO3(2u"eV") ≈ MgLiTaO3(619.92099216600125u"nm")
+        @test MgLiTaO3(500u"THz") ≈ MgLiTaO3(599.584916u"nm")
+        @test MgLiTaO3(20000u"cm^-1") ≈ MgLiTaO3(500u"nm")
+        @test MgLiTaO3(20000, "cm-1") == MgLiTaO3(0.5)
+
+        # extrapolate= is passed through; range errors report λ in µm
+        F1 = mats[3]
+        E = energy(0.35u"μm")
+        @test_throws DomainError F1(E)
+        @test_throws DomainError F1(ustrip(E), "eV")
+        @test_throws DomainError permittivity(F1, E)
+        @test F1(E; extrapolate=true) ≈ F1(0.35; extrapolate=true)
+        @test F1(ustrip(E), "eV"; extrapolate=true) ≈ F1(0.35; extrapolate=true)
+        @test permittivity(F1, E; extrapolate=true, convention=:engineering) ≈
+              permittivity(F1, 0.35; extrapolate=true, convention=:engineering)
+        @test extinction(F1, E) ≈ extinction(F1, 0.35)
+
+        # Quantities that are not a spectral coordinate
+        @test_throws ArgumentError MgLiTaO3(2u"kg")
+        @test_throws ArgumentError MgLiTaO3(2u"m/s")
+        @test_throws ArgumentError MgLiTaO3(2, "kg")
+        @test_throws ArgumentError MgLiTaO3(2, "1")
+        @test_throws ArgumentError MgLiTaO3(2, "not_a_unit")
+        @test_throws ArgumentError dispersion(MgLiTaO3, 2, "kg")
+        # Angular frequencies and wavenumbers are rejected rather than taken as f or 1/λ
+        ω = 2π * freq(0.6u"μm")
+        @test_throws ArgumentError MgLiTaO3(ustrip(u"s^-1", ω) * u"rad/s")
+        @test_throws ArgumentError MgLiTaO3(ustrip(u"s^-1", ω), "rad/s")
+        @test_throws ArgumentError MgLiTaO3(ustrip(u"s^-1", ω) * u"°/s")
+        @test_throws ArgumentError MgLiTaO3(1e5u"rad/cm")
+        @test_throws ArgumentError MgLiTaO3(1e15u"Hz2π")
+        @test_throws ArgumentError MgLiTaO3(1e15u"rps")
+        @test_throws ArgumentError MgLiTaO3(2u"eV/rad")
+        @test occursin("2π", sprint(showerror, try MgLiTaO3(1e15u"rad/s") catch e e end))
+
+        # Type-stable and allocation-free, like lengths
+        mats2 = mats[1:3]
+        for x in (2.0u"eV", 2u"eV", 500.0u"THz", 16000.0u"cm^-1", 3.2e-19u"J")
+            @test (@inferred MgLiTaO3(x)) isa Float64
+            @test (@inferred permittivity(mats[3], x; extrapolate=true)) isa ComplexF64
+        end
+        stack(ms, x) = sum(m -> m(x; extrapolate=true), ms)
+        stacks(ms, x, u) = sum(m -> m(x, u; extrapolate=true), ms)
+        stack(mats2, 2.0u"eV"); stack(mats2, 500.0u"THz"); stacks(mats2, 2.0, "eV")
+        @test (@allocated stack(mats2, 2.0u"eV")) == 0
+        @test (@allocated stack(mats2, 500.0u"THz")) == 0
+        @test (@allocated stacks(mats2, 2.0, "eV")) == 0
+
+        # Uncached spectral unit strings from several threads at once
+        units = ["zJ", "MHz", "m^-1", "μm^-1", "kHz", "μeV", "eV", "cm-1", "nm"]
+        tounit(λ, u) = (q = uparse(u == "cm-1" ? "cm^-1" : u); d = dimension(q);
+                        d == dimension(u"m") ? ustrip(Float64, q, λ) :
+                        d == dimension(u"J") ? ustrip(Float64, q, Unitful.h * Unitful.c0 / λ) :
+                        d == dimension(u"Hz") ? ustrip(Float64, q, Unitful.c0 / λ) : ustrip(Float64, q, 1 / λ))
+        vals = Vector{Float64}(undef, 900)
+        Threads.@threads for i in eachindex(vals)
+            u = units[mod1(i, length(units))]
+            vals[i] = MgLiTaO3(tounit(0.45u"μm", u), u)
+        end
+        @test all(v -> v ≈ 2.2373000025056826, vals)
+        @test all(u -> haskey(RI.PARSED_UNITS, u), units[1:6])
+    end
+
     @testset "Unit parsing" begin
         MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
         @test MgLiTaO3(450e-9, "m") ≈ 2.2373000025056826
