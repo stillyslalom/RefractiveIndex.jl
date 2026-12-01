@@ -8,7 +8,7 @@ using Pkg.Artifacts
 using YAML
 using Unitful: @u_str, uparse, ustrip, AbstractQuantity
 
-import Base: getindex, show
+import Base: show
 
 export RefractiveMaterial, dispersion, extinction, permittivity, λrange
 export showmetadata, specifications, properties

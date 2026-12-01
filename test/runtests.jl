@@ -80,8 +80,9 @@ end
         # n as a formula, k as a table, with different ranges
         F1 = RefractiveMaterial("specs", "HIKARI-optical", "F1")
         @test F1 isa RefractiveMaterial
-        @test F1.n isa RefractiveIndex.Polynomial
-        @test F1.k isa RefractiveIndex.TabulatedK
+        @test F1.n isa RefractiveIndex.Formula && F1.n.kind == 3
+        @test RefractiveIndex.formula_name(F1.n) == "Polynomial"
+        @test F1.k isa RefractiveIndex.LinearTable
         @test λrange(F1, :n) == (0.4, 0.7)
         @test λrange(F1, :k) == (0.33, 0.7)
         @test λrange(F1) == (0.4, 0.7)
@@ -91,7 +92,7 @@ end
 
         # Formula and tabulated n,k: n from the formula, k from the table
         PVP = RefractiveMaterial("organic", "polyvinylpyrrolidone", "Konig")
-        @test PVP.n isa RefractiveIndex.Cauchy
+        @test PVP.n isa RefractiveIndex.Formula && PVP.n.kind == 5
         @test PVP(0.5) ≈ 1.5151 + 0.00279 * 0.5^-2 + 5.0756e-4 * 0.5^-4
         @test extinction(PVP, 0.5) == 0.0026427
 
@@ -141,6 +142,47 @@ end
         # A unit conversion that rounds just outside the range is accepted
         MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
         @test MgLiTaO3(450u"nm") ≈ MgLiTaO3(0.45)
+    end
+
+    @testset "Type stability" begin
+        @test isconcretetype(RefractiveMaterial)
+        mats = [RefractiveMaterial(k...) for k in [("main", "Ar", "Peck-15C"), ("main", "SiO", "Hass"),
+                                                   ("specs", "HIKARI-optical", "F1"), ("main", "Si", "Edwards")]]
+        @test eltype(mats) === RefractiveMaterial
+        for m in mats
+            λ = midrange(λrange(m))
+            @test (@inferred m(λ)) isa Float64
+            @test (@inferred permittivity(m, λ)) isa ComplexF64
+        end
+        stack(ms, λ) = sum(m -> m(λ; extrapolate=true), ms)
+        stack(mats, 3.0)
+        @test (@allocated stack(mats, 3.0)) == 0
+    end
+
+    @testset "Formula evaluation" begin
+        # Compiled (Horner) form against direct evaluation of the formula from its coefficients
+        F = RefractiveIndex.Formula
+        cases = [
+            (1, [0.0, 1.03961212, 0.0774464, 0.231792344, 0.141484701, 1.01046945, 10.1755]),  # N-BK7, squared poles
+            (2, [0.0, 1.03961212, 0.00600069867, 0.231792344, 0.0200179144, 1.01046945, 103.560653]),
+            (3, [2.41667247, -0.00746725517, 2, 0.0168668464, -2, -1.29697272e-05, -4, 5.15992602e-05, -6, -1.81803614e-06, -8]),
+            (3, [2.0, 0.1, 1.5]),       # non-integer exponent: direct evaluation
+            (4, [2.3, 0.1, 2, 0.05, 2, 0.02, 0, 0.3, 1, 0.01, 2, -0.002, -2]),
+            (5, [1.5151, 0.00279, -2, 5.0756e-4, -4]),
+            (5, [1.4, 0.01, -1, 0.001, 3]),  # odd exponents: x = λ
+            (6, [6.432135e-5, 2.8606021e-2, 144]),
+            (8, [0.0, 0.5, 0.01, 0.001]),
+        ]
+        for (kind, c) in cases, λ in (0.45, 0.8, 1.6)
+            f = F(kind, c)
+            @test f.fast == !(kind == 3 && c[3] == 1.5)
+            s = RefractiveIndex._direct(f, λ)
+            ref = kind in (5, 6) ? s : kind == 8 ? sqrt((2s + 1) / (1 - s)) : sqrt(s)
+            @test f(λ) ≈ ref rtol=1e-14
+        end
+        @test !F(7, [3.4, 0.14, 0, -2e-5, 2e-8]).fast
+        @test_throws ArgumentError F(10, [1.0])
+        @test_throws ArgumentError F(1, zeros(19))  # too many coefficients
     end
 
     @testset "Permittivity conventions" begin
@@ -253,7 +295,7 @@ k: none
                                 :coefficients => "3.6453 2.2057 0.1879 1.8377")
         @test_throws ArgumentError RefractiveIndex._sources([bad])
         bad[:coefficients] *= " 1600"
-        @test RefractiveIndex._sources([bad])[1] isa RefractiveIndex.Sellmeier2
+        @test RefractiveIndex._sources([bad])[1].kind == 2
         @test_throws ArgumentError RefractiveIndex._sources([Dict{Symbol, Any}(:type => "tabulated n2", :data => "1 2")])
         @test_throws ArgumentError RefractiveIndex._sources(Dict{Symbol, Any}[])
     end
@@ -281,6 +323,15 @@ function check_page(key)
         λ = midrange(λrange(m, q))
         v = f(m, λ)
         isfinite(v) || error("non-finite $q = $v at $λ µm")
+    end
+    # The compiled form of a formula agrees with direct evaluation across its range
+    if m.n isa RefractiveIndex.Formula && m.n.fast
+        for λ in range(λrange(m, :n)..., length=7)
+            a = m.n(λ)
+            s = RefractiveIndex._direct(m.n, λ)
+            b = m.n.kind in (5, 6) ? s : m.n.kind == 8 ? sqrt((2s + 1) / (1 - s)) : sqrt(s)
+            isapprox(a, b; rtol=1e-13) || error("compiled formula $a ≠ direct $b at $λ µm")
+        end
     end
     return true
 end

@@ -1,38 +1,13 @@
-const DISPERSIONFORMULAE = Dict(
-    "formula 1" => Sellmeier,
-    "formula 2" => Sellmeier2,
-    "formula 3" => Polynomial,
-    "formula 4" => RIInfo,
-    "formula 5" => Cauchy,
-    "formula 6" => Gases,
-    "formula 7" => Herzberger,
-    "formula 8" => Retro,
-    "formula 9" => Exotic,
-)
-
-function str2tuple(str)
-    arr = parse.(Float64, split(string(str)))
-    ntuple(i -> arr[i], length(arr))
-end
-
-# Number of coefficients each formula can evaluate without indexing past the end
-_valid_ncoefs(::Type{<:Union{Sellmeier, Sellmeier2, Polynomial, Cauchy, Gases}}, N) = isodd(N)
-_valid_ncoefs(::Type{<:RIInfo}, N) = N in (1, 5) || (N >= 9 && isodd(N))
-_valid_ncoefs(::Type{<:Herzberger}, N) = N >= 3
-_valid_ncoefs(::Type{<:Retro}, N) = N >= 4
-_valid_ncoefs(::Type{<:Exotic}, N) = N >= 6
+parse_numbers(str) = parse.(Float64, split(string(str)))
 
 # A formula entry of a data file: the formula and its wavelength range in µm
 function _formula(datum)
     type = string(datum[:type])
-    DF = get(DISPERSIONFORMULAE, type) do
-        throw(ArgumentError("Unsupported dispersion formula \"$type\""))
-    end
-    coefs = str2tuple(datum[:coefficients])
-    _valid_ncoefs(DF, length(coefs)) || throw(ArgumentError(
-        "Invalid $type data: $(length(coefs)) coefficients ($(datum[:coefficients]))"))
-    λmin, λmax = str2tuple(datum[:wavelength_range])
-    return DF(coefs), (λmin, λmax)
+    m = match(r"^formula (\d)$", type)
+    m === nothing && throw(ArgumentError("Unsupported dispersion formula \"$type\""))
+    f = Formula(parse(Int, m[1]), parse_numbers(datum[:coefficients]))
+    λmin, λmax = parse_numbers(datum[:wavelength_range])
+    return f, (λmin, λmax)
 end
 
 const NO_RANGE = (NaN, NaN)
@@ -52,10 +27,10 @@ function _sources(data)
             λ = raw[:, 1]
             range = (first(λ), last(λ))
             if type != "tabulated k" && n === nothing
-                n, nrange = TabulatedN(LinearTable(λ, raw[:, 2])), range
+                n, nrange = LinearTable(λ, raw[:, 2]), range
             end
             if type != "tabulated n" && k === nothing
-                k, krange = TabulatedK(LinearTable(λ, raw[:, type == "tabulated k" ? 2 : 3])), range
+                k, krange = LinearTable(λ, raw[:, type == "tabulated k" ? 2 : 3]), range
             end
         else
             throw(ArgumentError("Unsupported data type \"$type\""))
@@ -65,13 +40,15 @@ function _sources(data)
     return n, nrange, k, krange
 end
 
-struct RefractiveMaterial{N<:Union{Nothing, DispersionFormula}, K<:Union{Nothing, TabulatedK}}
+# One concrete type for all materials, so collections of materials (e.g. the layers of a
+# multilayer stack) are type-stable. The small Unions below are split by the compiler.
+struct RefractiveMaterial
     name::String
     id::NTuple{3, String}             # (shelf, book, page), or empty strings
     reference::String
     comment::String                   # the NOTES (formerly COMMENTS) field
-    n::N                              # refractive index data, or `nothing`
-    k::K                              # extinction coefficient data, or `nothing`
+    n::Union{Nothing, Formula, LinearTable}  # refractive index data, or `nothing`
+    k::Union{Nothing, LinearTable}           # extinction coefficient data, or `nothing`
     nrange::Tuple{Float64, Float64}   # wavelength range of `n` in µm (NaN if none)
     krange::Tuple{Float64, Float64}   # wavelength range of `k` in µm (NaN if none)
     specs::Dict{Symbol, Any}          # CONDITIONS (and legacy SPECS)
@@ -94,8 +71,10 @@ See also [`dispersion`](@ref), [`extinction`](@ref), [`permittivity`](@ref) and
 [`λrange`](@ref).
 
 A page may give n and k as separate entries, with different wavelength ranges (e.g. n as
-a formula and k as a table). They are combined into one material; `m.n` and `m.k` hold the
-n and k data, or `nothing` if the page has none.
+a formula and k as a table). They are combined into one material: `m.n` holds the n data
+(a `RefractiveIndex.Formula` or `RefractiveIndex.LinearTable`) and `m.k` the k data (a
+`LinearTable`), or `nothing` if the page has none. All materials have the same concrete
+type, so a `Vector{RefractiveMaterial}` (e.g. the layers of a stack) is type-stable.
 
 Wavelengths outside the range of the data throw a `DomainError`. Pass `extrapolate=true`
 to evaluate anyway: formulas are evaluated outside their range and tables return their
@@ -229,8 +208,8 @@ function show(io::IO, m::RefractiveMaterial)
 end
 
 _describe(::Nothing, _) = "none"
-_describe(::Tabulated, (lo, hi)) = "tabulated, $(lo)–$(hi) µm"
-_describe(f::DispersionFormula, (lo, hi)) = "$(nameof(typeof(f))) formula, $(lo)–$(hi) µm"
+_describe(::LinearTable, (lo, hi)) = "tabulated, $(lo)–$(hi) µm"
+_describe(f::Formula, (lo, hi)) = "$(formula_name(f)) formula, $(lo)–$(hi) µm"
 
 function show(io::IO, ::MIME"text/plain", m::RefractiveMaterial)
     println(io, m.name)

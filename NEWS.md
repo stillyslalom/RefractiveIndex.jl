@@ -21,8 +21,14 @@
   anyway: formulas are evaluated outside their stated range and tables return their end
   values. Extrapolated values are not measured data; see the docstring of
   `RefractiveMaterial`.
-- The type parameters and fields of `RefractiveMaterial` have changed. `m.λrange` and
-  `m.dispersion` still work but are deprecated: use `λrange(m)` and `m.n`/`m.k`.
+- **One concrete material type.** `RefractiveMaterial` no longer has type parameters, and
+  the per-formula types (`Sellmeier`, `Polynomial`, ...) and `TabulatedN`/`TabulatedK`
+  are replaced by `RefractiveIndex.Formula` (with `f.kind` the formula number 1–9) and
+  `RefractiveIndex.LinearTable`. A `Vector{RefractiveMaterial}`, e.g. the layers of a
+  multilayer stack, is now concrete: evaluating a 6-layer stack of mixed materials went
+  from 212 ns with 17 allocations to 34 ns with none.
+- `m.λrange` and `m.dispersion` still work but are deprecated: use `λrange(m)` and
+  `m.n`/`m.k`.
 - `show(io, m)` prints the call that loads the material, e.g.
   `RefractiveMaterial("main", "Ar", "Peck-15C")`. The REPL display lists the n and k data
   with their ranges.
@@ -36,6 +42,14 @@
 - `dispersion`, `extinction` and `permittivity` accept any `Real` wavelength in µm, a
   Unitful length, or a value and a unit string, like calling the material.
 - `showmetadata(io, m)` prints to any `IO`.
+
+### Performance
+
+- Dispersion formulas are compiled when loaded into a polynomial in λ² (or λ) and 1/λ²,
+  evaluated with Horner's rule, plus resonance terms. Polynomial-type formulas (3, 4, 5;
+  most glass catalogs) are about 3–4× faster (21.6 → 5.3 ns for a typical 6-term
+  glass), and agree with direct evaluation to within a few ulp. Sellmeier-type formulas
+  take about 5–6 ns, up from 3 ns, in exchange for the single concrete type.
 
 ### Other changes
 
