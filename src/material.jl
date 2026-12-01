@@ -79,6 +79,15 @@ f = ω/2π instead.
 See also [`dispersion`](@ref), [`extinction`](@ref), [`permittivity`](@ref) and
 [`λrange`](@ref).
 
+Ids are matched as written in the catalog (`keys(database)`). If there is no such page,
+spaces and underscores count as the same: most ids use underscores for spaces but a few
+contain spaces, e.g. `RefractiveMaterial("organic", "C6H12_n_-_polymethylpentene", "Smith")`
+loads the book `"C6H12_n - polymethylpentene"`. A page renamed in a newer release of the
+database also loads by its old id, with a deprecation warning that gives the new id
+(deprecation warnings are shown with `julia --depwarn=yes`, and in tests). `m.id` is the
+id in the catalog. An id that is not found throws a `KeyError`; similar ids, if any, are
+logged.
+
 A page may give n and k as separate entries, with different wavelength ranges (e.g. n as
 a formula and k as a table). They are combined into one material: `m.n` holds the n data
 (a `RefractiveIndex.Formula` or `RefractiveIndex.LinearTable`) and `m.k` the k data (a
@@ -130,11 +139,11 @@ julia> F1(0.35; extrapolate=true)
 ```
 """
 function RefractiveMaterial(shelf, book, page; database::Database=default_database())
-    key = (String(shelf), String(book), String(page))
+    key = _resolve(database, (String(shelf), String(book), String(page)))
     metadata = database.nk[key]
     path = joinpath(database.root, "data", metadata.path)
-    isfile(path) || error("Data file for $shelf/$book/$page not found: $path")
-    return _load_material(path, string(book, " ($(metadata.name))"), key)
+    isfile(path) || error("Data file for $(join(key, '/')) not found: $path")
+    return _load_material(path, string(key[2], " ($(metadata.name))"), key)
 end
 
 # A text field of a data file. A key that is present but empty (`NOTES:`) loads as `nothing`.
@@ -170,6 +179,7 @@ end
 
 Extracts the shelf, book, and page from a refractiveindex.info URL and loads
 the corresponding data from the local database (does not require an active internet connection).
+The ids are matched as by `RefractiveMaterial(shelf, book, page)`.
 
 !!! warning
     The refractiveindex.info website is regularly updated and may contain materials not yet

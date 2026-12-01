@@ -446,6 +446,104 @@ end
         @test all(u -> haskey(RI.PARSED_UNITS, u), units[1:6])
     end
 
+    @testset "Page ids" begin
+        db = RefractiveIndex.default_database()
+        # Spaces and underscores count as the same; the id is the one in the catalog
+        key = ("organic", "C6H12_n - polymethylpentene", "Smith")
+        @test key in keys(db)
+        m = RefractiveMaterial("organic", "C6H12_n_-_polymethylpentene", "Smith")
+        @test m.id == key
+        @test repr(m) == "RefractiveMaterial(\"organic\", \"C6H12_n - polymethylpentene\", \"Smith\")"
+        @test startswith(m.name, "C6H12_n - polymethylpentene (")
+        @test RefractiveMaterial(key...)(50.0) == m(50.0)
+        @test RefractiveMaterial("https://refractiveindex.info/?shelf=organic&book=C6H12_n_-_polymethylpentene&page=Smith").id == key
+        @test RefractiveMaterial("https://refractiveindex.info/?shelf=organic&book=C6H12_n+-+polymethylpentene&page=Smith").id == key
+        @test length(db.normalized) == length(db)  # no ambiguous ids in the included database
+
+        # Not found: a KeyError, after logging similar pages if there are any
+        @test_logs (:info, r"Similar pages:\n  \(\"main\", \"BeAl2O4\", \"Walling-α\"\)") #=
+            =# @test_throws KeyError RefractiveMaterial("main", "BeAl2O4", "Walling-a")
+        @test_logs @test_throws KeyError RefractiveMaterial("main", "Ar", "no-such-page")
+        similar = RefractiveIndex._similar_pages
+        @test similar(db, ("mian", "ar", "Peck-15C"))[1] == ("main", "Ar", "Peck-15C")
+        @test similar(db, ("other", "BeAl2O4", "Walling-α"))[1] == ("main", "BeAl2O4", "Walling-α")  # other shelf
+        @test similar(db, ("main", "As2S3", "Slavich-abinitio-a")) ==  # same up to the last `-suffix`
+              [("main", "As2S3", "Slavich-abinitio-$s") for s in ("alpha", "beta", "gamma")]
+        @test isempty(similar(db, ("main", "Ar", "no-such-page")))
+        @test RefractiveIndex._distance("kitten", "sitting") == 3
+        @test RefractiveIndex._distance("", "αβ") == 2
+
+        # The table of renamed pages is up to date with the included database
+        for (old, new) in RefractiveIndex.PAGE_ALIASES
+            @test !(old in keys(db))
+            @test new in keys(db)
+        end
+
+        # Ambiguous ids and renamed pages, in a small database
+        mktempdir() do dir
+            write(joinpath(dir, "catalog-nk.yml"), """
+                - SHELF: main
+                  content:
+                    - BOOK: Ar
+                      content:
+                        - PAGE: Peck-a
+                          name: "Peck"
+                          data: main/Ar/nk/Peck-15C.yml
+                        - PAGE: Peck b c
+                          name: "Peck, with spaces"
+                          data: main/Ar/nk/Peck-15C.yml
+                        - PAGE: Peck_b_c
+                          name: "Peck, with underscores"
+                          data: main/Ar/nk/Peck-15C.yml
+                    - BOOK: Ar gas
+                      content:
+                        - PAGE: Peck
+                          name: "Peck"
+                          data: main/Ar/nk/Peck-15C.yml
+                """)
+            mkpath(joinpath(dir, "data", "main", "Ar", "nk"))
+            cp(joinpath(db.root, "data", db.nk[("main", "Ar", "Peck-15C")].path), joinpath(dir, "data", "main", "Ar", "nk", "Peck-15C.yml"))
+            small = RefractiveIndex.Database(dir)
+            Ar = RefractiveMaterial("main", "Ar", "Peck-15C")
+            @test RefractiveMaterial("main", "Ar_gas", "Peck"; database=small).id == ("main", "Ar gas", "Peck")
+            @test RefractiveMaterial("main", "Ar gas", "Peck"; database=small)(0.5) == Ar(0.5)
+            @test RefractiveMaterial("main", "Ar", "Peck b c"; database=small).id == ("main", "Ar", "Peck b c")
+            @test RefractiveMaterial("main", "Ar", "Peck_b_c"; database=small).id == ("main", "Ar", "Peck_b_c")
+            err = try
+                RefractiveMaterial("main", "Ar", "Peck_b c"; database=small)
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            @test occursin("(\"main\", \"Ar\", \"Peck b c\"), (\"main\", \"Ar\", \"Peck_b_c\")", err.msg)
+
+            # Renamed pages: an old id loads the current page if the database has it
+            aliases = RefractiveIndex.PAGE_ALIASES
+            @test !haskey(aliases, ("main", "Ar", "Peck-α"))
+            aliases[("main", "Ar", "Peck-α")] = ("main", "Ar", "Peck-a")
+            aliases[("main", "Ar gas", "Peck old")] = ("main", "Ar gas", "Peck")
+            aliases[("main", "Ar", "Peck-a")] = ("main", "Ar", "Peck_b_c")  # the old id is in `small`
+            try
+                m = @test_deprecated r"renamed to \(\"main\", \"Ar\", \"Peck-a\"\)" RefractiveMaterial("main", "Ar", "Peck-α"; database=small)
+                @test m.id == ("main", "Ar", "Peck-a")
+                @test m(0.5) == Ar(0.5)
+                # With spaces or underscores
+                @test (@test_deprecated RefractiveMaterial("main", "Ar_gas", "Peck_old"; database=small)).id == ("main", "Ar gas", "Peck")
+                # A page with the old id is loaded as is
+                @test RefractiveMaterial("main", "Ar", "Peck-a"; database=small).id == ("main", "Ar", "Peck-a")
+                # Not in a database without the current page
+                @test_logs (:info,) @test_throws KeyError RefractiveMaterial("main", "Ar", "Peck-α")
+                # The old id of a page is suggested for its new id, in an older database
+                @test similar(small, ("main", "Ar", "Peck-new"), Dict(("main", "Ar", "Peck-a") => ("main", "Ar", "Peck-new")))[1] ==
+                      ("main", "Ar", "Peck-a")
+            finally
+                delete!(aliases, ("main", "Ar", "Peck-α"))
+                delete!(aliases, ("main", "Ar gas", "Peck old"))
+                delete!(aliases, ("main", "Ar", "Peck-a"))
+            end
+        end
+    end
+
     @testset "Unit parsing" begin
         MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
         @test MgLiTaO3(450e-9, "m") ≈ 2.2373000025056826

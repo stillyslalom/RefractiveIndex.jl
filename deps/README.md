@@ -15,5 +15,14 @@ and opens a pull request that runs steps 1–2 and the tests. To do it by hand:
      (test/runtests.jl) that the new release fixes report an "Unexpected Pass": remove them.
    - Unit tests that use page ids renamed upstream fail with a `KeyError`: update the ids.
 3. Pages renamed or removed upstream: add aliases from the old ids to the new ones so that
-   existing code keeps working (see the alias table in `src/`).
+   existing code keeps working. With the `database/` folders of the old and the new
+   release, run
+   ```
+   julia --project deps/make_aliases.jl OLD/database NEW/database src/aliases.jl
+   ```
+   It matches each removed page to the page of the new release with the same data and
+   references, rewrites the table in `src/aliases.jl` (keeping its entries), and lists the
+   removed pages it could not match; check those by hand. The `Page ids` testset checks
+   that every old id in the table is gone from the included database and every new one is
+   in it.
 4. Bump the version in `Project.toml` and add a NEWS.md entry naming the database release.

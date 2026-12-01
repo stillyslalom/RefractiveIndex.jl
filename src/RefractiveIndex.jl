@@ -12,6 +12,7 @@ export RefractiveMaterial, dispersion, extinction, permittivity, λrange
 export showmetadata, conditions, properties, specifications
 
 include("database.jl")
+include("aliases.jl")
 include("dispersionformulas.jl")
 include("url.jl")
 include("material.jl")
