@@ -544,6 +544,100 @@ end
         end
     end
 
+    @testset "Temperature dependence" begin
+        NBK7 = RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7")
+        t = NBK7.thermal
+        @test t isa RefractiveIndex.ThermalDispersion
+        @test (t.D0, t.D1, t.D2, t.E0, t.E1, t.λtk) == (1.86e-6, 1.31e-8, -1.37e-11, 4.34e-7, 6.27e-10, 0.17)
+        @test t.T0 == conditions(NBK7)[:temperature] == 293
+
+        # The SCHOTT model (TIE-19 eqs. 3–9), written out
+        λ, T = 0.5, 353.15
+        n0 = NBK7(λ)
+        ΔT = T - 293
+        Δabs = (n0^2 - 1) / (2n0) * (1.86e-6ΔT + 1.31e-8ΔT^2 - 1.37e-11ΔT^3 +
+                                     (4.34e-7ΔT + 6.27e-10ΔT^2) / (λ^2 - 0.17^2))
+        nair(TC) = 1 + (6432.8 + 2949810 / (146 - λ^-2) + 25540 / (41 - λ^-2)) * 1e-8 / (1 + 3.4785e-3 * (TC - 15))
+        @test NBK7(λ; T) ≈ (n0 * nair(293 - 273.15) + Δabs) / nair(T - 273.15) rtol=1e-15
+        @test 2.9e-6 < (NBK7(λ; T) - n0) / ΔT < 3.7e-6  # data sheet: 3.1 (e), 3.7 (g) at +60/+80 °C
+
+        # Default and reference temperature: the data value, unchanged
+        @test NBK7(λ; T=nothing) === n0
+        @test NBK7(λ; T=293) === n0
+        @test permittivity(NBK7, λ; T=293) === permittivity(NBK7, λ)
+        @test permittivity(NBK7, λ; T) == complex(NBK7(λ; T), extinction(NBK7, λ))^2  # k as tabulated
+
+        # Units: K or °C, any wavelength input
+        @test NBK7(λ; T=80u"°C") == NBK7(λ; T=353.15) == NBK7(λ; T=353.15u"K")
+        @test NBK7(500u"nm"; T=80u"°C") == NBK7(500, "nm"; T=80u"°C") == dispersion(NBK7, λ; T)
+        @test_throws Unitful.DimensionError NBK7(λ; T=1u"m")
+
+        # SCHOTT N-BK7 data sheet (catalog 2017-01-20 and 2023): temperature coefficients in
+        # 1e-6/K, relative to air (rel) and vacuum (abs), mean over each temperature range,
+        # at 1060.0 nm, e (546.07 nm) and g (435.83 nm). The data sheet rounds to 0.1e-6/K.
+        nabs(λ, T) = NBK7(λ; T) * RefractiveIndex._n_air(λ, T)   # absolute index
+        for ((T1, T2), rel, abs) in [((-40, -20), (2.4, 2.9, 3.3), (0.3, 0.8, 1.2)),
+                                     ((20, 40), (2.4, 3.0, 3.5), (1.1, 1.6, 2.1)),
+                                     ((60, 80), (2.5, 3.1, 3.7), (1.5, 2.1, 2.7))]
+            for (i, λ) in enumerate((1.06, 0.54607, 0.43583))
+                T1K, T2K = T1 + 273.15, T2 + 273.15
+                @test (NBK7(λ; T=T2K) - NBK7(λ; T=T1K)) / 20 * 1e6 ≈ rel[i] atol=0.055
+                @test (nabs(λ, T2K) - nabs(λ, T1K)) / 20 * 1e6 ≈ abs[i] atol=0.055
+            end
+        end
+        # OHARA S-BSL7 (T0 = 25 °C), data sheet in the OHARA catalog 2017-11-30: relative
+        # temperature coefficients in 1e-6/K at t, C', He-Ne, D, e, F', g. These are measured
+        # values, not the model; they agree with it within 0.1e-6/K.
+        SBSL7 = RefractiveMaterial("specs", "OHARA-optical", "S-BSL7")
+        @test SBSL7.thermal.T0 == 298
+        λs = (1.01398, 0.64385, 0.6328, 0.58929, 0.54607, 0.47999, 0.435835)
+        for ((T1, T2), rel) in [((-40, -20), (2.1, 2.3, 2.3, 2.4, 2.5, 2.7, 3.0)),
+                                ((0, 20), (2.2, 2.5, 2.5, 2.6, 2.7, 3.0, 3.2)),
+                                ((20, 40), (2.2, 2.6, 2.6, 2.7, 2.8, 3.1, 3.3)),
+                                ((60, 80), (2.4, 2.7, 2.7, 2.9, 3.0, 3.3, 3.6))]
+            for (i, λ) in enumerate(λs)
+                dndT = (SBSL7(λ; T=(T2)u"°C") - SBSL7(λ; T=(T1)u"°C")) / 20 * 1e6
+                @test dndT ≈ rel[i] atol=0.1
+            end
+        end
+
+        # Temperature range of the model (-100 °C to +140 °C), resonance λ_TK
+        @test_throws DomainError NBK7(λ; T=20)     # 20 K: T is in kelvin
+        @test_throws DomainError NBK7(λ; T=150u"°C")
+        @test NBK7(λ; T=-100u"°C") isa Float64 && NBK7(λ; T=140u"°C") isa Float64
+        @test NBK7(λ; T=150u"°C", extrapolate=true) > NBK7(λ; T=140u"°C")
+        @test_throws DomainError NBK7(3.0; T=300)  # the n data range still applies
+        NIFSV = RefractiveMaterial("specs", "HIKARI-misc", "NIFS-V")  # n data below λ_TK = 0.235 µm
+        @test_throws DomainError NIFSV(0.2; T=300)
+        @test NIFSV(0.3; T=300) isa Float64
+
+        # Pages without temperature coefficients (or with other types: single dn/dT values)
+        @test_throws ArgumentError RefractiveMaterial("main", "Ar", "Peck-15C")(0.5; T=300)
+        CaF2 = RefractiveMaterial("specs", "CRYSTRAN-optical", "CaF2")  # type: constant
+        @test properties(CaF2)[:thermal_dispersion][1][:type] == "constant"
+        @test CaF2.thermal === nothing
+        @test_throws ArgumentError CaF2(0.5; T=300)
+        @test_throws MethodError extinction(NBK7, λ; T=300)  # no temperature model for k
+        _thermal = RefractiveIndex._thermal
+        props(e) = Dict{Symbol, Any}(:thermal_dispersion => [e])
+        A = Dict{Symbol, Any}(:type => "formula A", :coefficients => "1 2 3 4 5 6")
+        @test _thermal(props(A), Dict{Symbol, Any}(:temperature => 293)) == RefractiveIndex.ThermalDispersion(1:6..., 293)
+        @test _thermal(props(A), Dict{Symbol, Any}()) === nothing                     # no T0
+        @test _thermal(props(A), Dict{Symbol, Any}(:temperature => "20 °C")) === nothing
+        A[:coefficients] = "1 2 3 4 5"
+        @test _thermal(props(A), Dict{Symbol, Any}(:temperature => 293)) === nothing  # malformed
+        @test _thermal(props(Dict{Symbol, Any}(:type => "formula B")), Dict{Symbol, Any}(:temperature => 293)) === nothing
+
+        # Type-stable and allocation-free
+        @test (@inferred NBK7(λ; T=300.0)) isa Float64
+        @test (@inferred NBK7(λ; T=25u"°C")) isa Float64
+        @test (@inferred permittivity(NBK7, λ; T=300)) isa ComplexF64
+        at(m, λ, T) = m(λ; T)
+        at(NBK7, λ, 300.0); at(NBK7, λ, 25u"°C")
+        @test (@allocated at(NBK7, λ, 300.0)) == 0
+        @test (@allocated at(NBK7, λ, 25u"°C")) == 0
+    end
+
     @testset "Unit parsing" begin
         MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
         @test MgLiTaO3(450e-9, "m") ≈ 2.2373000025056826
@@ -576,6 +670,12 @@ function check_page(key, database)
         λ = midrange(λrange(m, q))
         v = f(m, λ)
         isfinite(v) || error("non-finite $q = $v at $λ µm")
+    end
+    # Temperature coefficients (glass catalogs): a plausible dn/dT 20 K above the reference
+    if m.thermal !== nothing && m.n !== nothing
+        λ = midrange(λrange(m, :n))
+        dndT = (m(λ; T=m.thermal.T0 + 20) - m(λ)) / 20
+        abs(dndT) < 1e-4 || error("dn/dT = $dndT /K at $λ µm")
     end
     # The compiled form of a formula agrees with direct evaluation across its range
     if m.n isa RefractiveIndex.Formula && m.n.fast

@@ -59,6 +59,17 @@ julia> λrange(F1, :n), λrange(F1, :k), λrange(F1) # n range, k range, overlap
 
 Wavelengths outside the range of the data throw a `DomainError`. `extrapolate=true` evaluates them anyway (formulas outside their stated range; tables held at their end values). Extrapolated values are not measured data and can be far off; check them before relying on them.
 
+Catalog glasses (SCHOTT, OHARA, CDGM, HOYA, HIKARI, SUMITA) can be evaluated at other temperatures from their dn/dT constants, with `T` in kelvin or a Unitful temperature. The result is relative to air, like the catalog data (SCHOTT TIE-19 model, valid from -100 °C to +140 °C):
+```julia
+julia> NBK7 = RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7");
+
+julia> conditions(NBK7)[:temperature] # K, temperature of the data
+293
+
+julia> NBK7(0.58756), NBK7(0.58756; T=333.15), NBK7(0.58756; T=60u"°C")
+(1.5168001097398938, 1.5169156887390853, 1.5169156887390853)
+```
+
 The database is currently limited to dispersion and extinction ('n-k') data. Future versions of the package may include the new [n₂](https://refractiveindex.info/n2) (nonlinear index) database - please file an issue if this functionality is important to you.
 
 ### How to cite

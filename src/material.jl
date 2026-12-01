@@ -51,6 +51,7 @@ struct RefractiveMaterial
     k::Union{Nothing, LinearTable}           # extinction coefficient data, or `nothing`
     nrange::Tuple{Float64, Float64}   # wavelength range of `n` in µm (NaN if none)
     krange::Tuple{Float64, Float64}   # wavelength range of `k` in µm (NaN if none)
+    thermal::Union{Nothing, ThermalDispersion}  # temperature coefficients of n, or `nothing`
     conditions::Dict{Symbol, Any}     # CONDITIONS (and legacy SPECS)
     properties::Dict{Symbol, Any}     # PROPERTIES
     data::Vector{Dict{Symbol, Any}}   # the raw DATA entries
@@ -69,6 +70,7 @@ another one. Call the material at a wavelength to get n:
     m(λ_with_units)              # any Unitful.jl length
     m(λ, "nm")                   # value and unit string
     m(2u"eV"), m(2, "eV")        # photon energy, frequency (THz) or wavenumber (cm⁻¹)
+    m(λ; T=313.15)               # at another temperature in K (catalog glasses, see `dispersion`)
 
 A photon energy E, frequency f or wavenumber ν̃ (a Unitful quantity, or a unit string
 such as `"eV"`, `"meV"`, `"THz"`, `"Hz"`, `"cm-1"`, `"cm^-1"` or `"1/cm"`) is converted to
@@ -171,7 +173,8 @@ function _load_material(path, name, id=("", "", ""))
     catch e
         e isa ArgumentError ? throw(ArgumentError("$path: $(e.msg)")) : rethrow()
     end
-    return RefractiveMaterial(name, id, reference, notes, n, k, nrange, krange, conditions, props, data)
+    thermal = _thermal(props, conditions)
+    return RefractiveMaterial(name, id, reference, notes, n, k, nrange, krange, thermal, conditions, props, data)
 end
 
 """
@@ -378,7 +381,7 @@ end
 ## Evaluation
 
 """
-    dispersion(m::RefractiveMaterial, λ; extrapolate=false)
+    dispersion(m::RefractiveMaterial, λ; extrapolate=false, T=nothing)
 
 Returns the refractive index of the material `m` at the wavelength `λ` (in µm, or a Unitful
 length). Same as `m(λ)`. Throws an `ArgumentError` if `m` has no refractive index data and
@@ -390,13 +393,55 @@ frequency or wavenumber, as a Unitful quantity or with a unit string
 (`dispersion(m, 2u"eV")`, `dispersion(m, 500, "THz")`, `dispersion(m, 20000, "cm-1")`),
 converted to the vacuum wavelength. The same holds for [`extinction`](@ref) and
 [`permittivity`](@ref).
+
+# Temperature
+
+By default the index is that of the data, at the temperature `conditions(m)[:temperature]`
+(K). Catalog glasses (shelf `specs`: SCHOTT, OHARA, CDGM, HOYA, HIKARI, SUMITA) give
+temperature coefficients (`m.thermal`, from the `thermal_dispersion` property), and
+`T` evaluates the index at another temperature: `T` in kelvin, or a Unitful temperature such
+as `40u"°C"`. The change is computed with the SCHOTT model (Technical Information TIE-19),
+whose constants the catalogs list for each glass:
+
+- The result is the index **relative to air** at temperature `T` and normal pressure
+  (101 325 Pa), like the catalog value at the reference temperature: the change of the
+  absolute index is applied and the result is divided by the index of air at `T` (TIE-19
+  eqs. 3–9). Its temperature coefficient is the `Δn_rel/ΔT` of the glass data sheets.
+- `T = conditions(m)[:temperature]` returns the data value exactly.
+- The model is stated valid from -100 °C to +140 °C, and from 0.365 to 1.014 µm.
+  Temperatures outside -100 °C to +140 °C, and wavelengths at or below the resonance
+  wavelength λ_TK of the model, throw a `DomainError` unless `extrapolate=true`; the
+  wavelength is otherwise checked against the range of the n data, as without `T`.
+
+Throws an `ArgumentError` if `T` is given and `m` has no temperature coefficients.
+
+# Examples
+```julia-repl
+julia> NBK7 = RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7");
+
+julia> conditions(NBK7)[:temperature]
+293
+
+julia> NBK7(0.58756), NBK7(0.58756; T=293)
+(1.5168001097398938, 1.5168001097398938)
+
+julia> NBK7(0.58756; T=333.15)
+1.5169156887390853
+
+julia> using Unitful
+
+julia> NBK7(587.56u"nm"; T=60u"°C")
+1.5169156887390853
+```
 """
-function dispersion(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false)
+function dispersion(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false,
+                    T::Union{Nothing, Real, AbstractQuantity}=nothing)
     n = m.n
     n === nothing && _throw_no_data(m, "refractive index")
     λ = Float64(λ)
     extrapolate || _inrange(λ, m.nrange) || _throw_range(m, λ, m.nrange, "refractive index")
-    return n(λ)
+    T === nothing && return n(λ)
+    return _at_temperature(m, n(λ), λ, _kelvin(T), extrapolate)
 end
 
 """
@@ -416,7 +461,7 @@ function extinction(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false)
 end
 
 """
-    permittivity(m::RefractiveMaterial, λ; convention=:physics, extrapolate=false)
+    permittivity(m::RefractiveMaterial, λ; convention=:physics, extrapolate=false, T=nothing)
 
 Returns the complex relative permittivity ε = (n ± ik)² of the material `m` at the
 wavelength `λ` (in µm, or a Unitful length). If `m` has no extinction data, k = 0.
@@ -431,6 +476,9 @@ The sign of the imaginary part depends on the time convention of the fields:
 Throws a `DomainError` if `λ` is outside the range of the n or k data, unless
 `extrapolate=true` (see [`RefractiveMaterial`](@ref) for the caveats).
 
+`T` evaluates n at another temperature, as in [`dispersion`](@ref); k has no temperature
+model and is the value of the data.
+
 # Examples
 ```julia-repl
 julia> SiO = RefractiveMaterial("main", "SiO", "Hass");
@@ -442,10 +490,11 @@ julia> permittivity(SiO, 0.6; convention=:engineering)
 3.8633404437869827 - 0.003931076923076923im
 ```
 """
-function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physics, extrapolate::Bool=false)
+function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physics, extrapolate::Bool=false,
+                      T::Union{Nothing, Real, AbstractQuantity}=nothing)
     convention in (:physics, :engineering) ||
         throw(ArgumentError("convention must be :physics or :engineering, got $(repr(convention))"))
-    n = dispersion(m, λ; extrapolate)
+    n = dispersion(m, λ; extrapolate, T)
     k = m.k === nothing ? 0.0 : extinction(m, λ; extrapolate)
     ñ = convention === :physics ? complex(n, k) : complex(n, -k)
     return ñ * ñ

@@ -79,6 +79,18 @@
   dimensionless, so ω would be taken as f and give a wavelength off by 2π. Quantities of
   any other dimension (e.g. `m(2, "kg")`) also throw an `ArgumentError`, instead of a
   Unitful `DimensionError`.
+- **Temperature dependence of catalog glasses.** `m(λ; T)`, `dispersion(m, λ; T)` and
+  `permittivity(m, λ; T)` evaluate n at the temperature `T` (in K, or a Unitful temperature
+  such as `60u"°C"`) for the 1349 glass pages (SCHOTT, OHARA, CDGM, HOYA, HIKARI, SUMITA)
+  whose `thermal_dispersion` property gives the SCHOTT dn/dT constants (`formula A`: D0,
+  D1, D2, E0, E1, λ_TK; reference temperature `conditions(m)[:temperature]`). The result
+  is relative to air at `T` and normal pressure, like the catalog data, following SCHOTT
+  TIE-19; it reproduces the Δn_rel/ΔT and Δn_abs/ΔT tables of the N-BK7 data sheet to
+  their rounding. `T` outside -100 °C to +140 °C, the stated range of the model, throws a
+  `DomainError` unless `extrapolate=true`; materials without these constants throw an
+  `ArgumentError`. The constants are parsed when the page is loaded (`m.thermal`, a
+  `RefractiveIndex.ThermalDispersion`); evaluation is allocation-free, and `T=nothing`
+  (the default) is unchanged. k has no temperature model.
 
 ### Performance
 

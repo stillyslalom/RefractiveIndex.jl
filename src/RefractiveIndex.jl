@@ -15,6 +15,7 @@ include("database.jl")
 include("aliases.jl")
 include("dispersionformulas.jl")
 include("url.jl")
+include("thermal.jl")
 include("material.jl")
 include("units.jl")
 

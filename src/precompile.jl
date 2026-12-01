@@ -10,6 +10,7 @@
         material.n === nothing || material(midrange(λrange(material, :n)))
         material.k === nothing || extinction(material, midrange(λrange(material, :k)))
         material.n === nothing || permittivity(material, midrange(λrange(material)))
+        material.thermal === nothing || material(midrange(λrange(material, :n)); T=material.thermal.T0 + 10)
     end
 
     @compile_workload begin
@@ -28,6 +29,7 @@
             exercise(RefractiveMaterial("main", "ZnO", "Stelling"))
             exercise(RefractiveMaterial("main", "SiO", "Hass"))                 # tabulated n + tabulated k
             exercise(RefractiveMaterial("specs", "HIKARI-optical", "F1"))       # formula + tabulated k
+            exercise(RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7"))    # temperature coefficients
             exercise(RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=MgAl2O4&page=Tropf"))
         end
     end
