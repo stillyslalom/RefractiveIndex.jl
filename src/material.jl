@@ -199,6 +199,9 @@ Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)
 ```
 """
 function RefractiveMaterial(url::String; database::Database=default_database())
+    _url_path(url) == "n2" && throw(ArgumentError(
+        "$url is a page of the n2 (nonlinear refractive index) database; load it with " *
+        "NonlinearMaterial(url)."))
     query = _query_params(url)
     absent = filter(k -> !haskey(query, k), ["shelf", "book", "page"])
     isempty(absent) || throw(ArgumentError(

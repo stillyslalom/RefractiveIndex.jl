@@ -32,3 +32,12 @@ function _query_params(url::AbstractString)
     end
     return params
 end
+
+# The path of a URL without its leading and trailing slashes: "n2" for
+# https://refractiveindex.info/n2?shelf=..., "" for https://refractiveindex.info/?shelf=...
+function _url_path(url::AbstractString)
+    s = first(split(url, ['?', '#']; limit=2))
+    s = replace(s, r"^[A-Za-z][A-Za-z0-9+.-]*://" => "")
+    i = findfirst('/', s)
+    return i === nothing ? "" : String(strip(s[i:end], '/'))
+end

@@ -109,15 +109,6 @@ function NonlinearMaterial(url::String; database::Database=default_database())
     NonlinearMaterial(query["shelf"], query["book"], query["page"]; database)
 end
 
-# The path of a URL without its leading and trailing slashes: "n2" for
-# https://refractiveindex.info/n2?shelf=..., "" for https://refractiveindex.info/?shelf=...
-function _url_path(url::AbstractString)
-    s = first(split(url, ['?', '#']; limit=2))
-    s = replace(s, r"^[A-Za-z][A-Za-z0-9+.-]*://" => "")
-    i = findfirst('/', s)
-    return i === nothing ? "" : String(strip(s[i:end], '/'))
-end
-
 function _load_nonlinear(path, name, id=("", "", ""))
     yaml = try
         YAML.load_file(path; dicttype=Dict{Symbol, Any})

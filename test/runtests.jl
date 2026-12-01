@@ -315,6 +315,9 @@ end
         @test RefractiveIndex._unescape_url("C6H12_n+-+polymethylpentene") == "C6H12_n - polymethylpentene"
         @test RefractiveIndex._unescape_url("100%") == "100%"
         @test_throws ArgumentError RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=Ar")
+        # An n2 URL is not loaded as the n,k page with the same id (main/AgBr/Polyanskiy is in both)
+        @test_throws ArgumentError RefractiveMaterial("https://refractiveindex.info/n2?shelf=main&book=AgBr&page=Polyanskiy")
+        @test RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=AgBr&page=Polyanskiy") isa RefractiveMaterial
         @test_throws KeyError RefractiveMaterial("main", "Ar", "no-such-page")
     end
 
