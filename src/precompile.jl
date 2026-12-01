@@ -38,6 +38,8 @@
             exercise(RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7"))    # temperature coefficients
             exercise(RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=MgAl2O4&page=Tropf"))
             exercise_n2(NonlinearMaterial("main", "SiO2", "Milam"))             # n2 catalog
+            show(stdout, MIME"text/plain"(), search("Peck"; book="Ar", λ=0.5))
         end
+        empty!(SEARCH_INDEXES)  # built again at run time, from the database's location then
     end
 end

@@ -833,6 +833,136 @@ end
         @test_throws ArgumentError RefractiveIndex._n2_table(Dict{Symbol, Any}[])
     end
 
+    @testset "Search" begin
+        search = RefractiveIndex.search
+        ids(matches) = [m.id for m in matches]
+        books(matches) = [m.id[2] for m in matches]
+        # Ranking: book id, then a whole word of the book name or of the about.yml names,
+        # then part of the book id, then elsewhere; ties in catalog order
+        SiO2 = search("SiO2")
+        @test SiO2 isa Vector{RefractiveIndex.PageMatch}
+        @test SiO2[1].id == ("main", "SiO2", "Malitson")
+        n = count(m -> m.id[1:2] == ("main", "SiO2"), SiO2)
+        @test n > 10 && all(m -> m.id[1:2] == ("main", "SiO2"), SiO2[1:n])
+        @test ("glass", "fused_silica", "Malitson") in ids(SiO2)   # data in main/SiO2, whose about.yml names SiO2
+        @test all(m -> !occursin('<', m.name * m.bookname * m.divider), SiO2)  # HTML removed
+        @test ids(search("sio2")) == ids(SiO2)                   # case
+        @test search("silica")[1].id[1:2] == ("main", "SiO2")    # "Silica" in the book name
+        @test "fused_silica" in books(search("silica"))
+        fused = search("fused silica")
+        @test fused[1].id == ("glass", "fused_silica", "Malitson")  # the whole query is the book id
+        @test ids(search("Fused_Silica")) == ids(fused)          # spaces and underscores
+        @test "SiO2" in books(fused)
+        # about.yml names: "Sapphire" is a name of Al2O3; "Argon" of Ar
+        sapphire = search("sapphire")
+        @test sapphire[1].id[1:2] == ("main", "Al2O3")
+        @test issorted(books(sapphire); by = !=("Al2O3"))       # all of Al2O3 first
+        @test ("3d", "crystals", "sapphire") in ids(sapphire)
+        @test search("argon")[1].id[1:2] == ("main", "Ar")
+        @test search("corundum")[1].id[1:2] == ("main", "Al2O3")  # only in about.yml
+        @test search("Al2O3")[1].id[1:2] == ("main", "Al2O3")
+        # All words must match
+        @test ids(search("SiO2 Malitson")) == [("main", "SiO2", "Malitson"), ("glass", "fused_silica", "Malitson")]
+        @test isempty(search("Unobtainium"))
+        @test length(search()) == length(RefractiveIndex.default_database())
+        # shelf and book filters
+        @test all(m -> m.id[1] == "glass", search(shelf="glass"))
+        @test Set(books(search(shelf="main", book=["SiO2", "SiO"]))) == Set(["SiO2", "SiO"])
+        @test Set(m.id[1] for m in search("Malitson"; shelf=("main", "glass"))) == Set(["main", "glass"])
+        @test ids(search(shelf="glass", book="fused silica")) == ids(search(shelf="glass", book="fused_silica"))
+        @test !isempty(search(shelf=:popular_glass))
+        @test_throws "Shelves: " search(shelf="mian2")
+        @test_throws "Did you mean \"main\"" search(shelf="mian")
+        @test_throws "Did you mean \"SiO2\"" search(book="sio2")
+        @test_throws ArgumentError search(book=["SiO2", "Unobtainium"])
+        # quantity: pages with n, k, or both
+        has(quantity) = Set(m.id[3] for m in search(; book=["SiO2", "H2O"], shelf="main", quantity))
+        @test "Malitson" in has(:n) && "Malitson" ∉ has(:k) && "Malitson" ∉ has(:nk)  # n only
+        @test "Wang" ∉ has(:n) && "Wang" in has(:k) && "Wang" ∉ has(:nk)              # k only
+        @test "Franta" in has(:n) && "Franta" in has(:k) && "Franta" in has(:nk)      # n and k
+        Peck(; kw...) = ids(search("Peck"; book="Ar", kw...))
+        @test Peck() == Peck(quantity=:n) == [("main", "Ar", "Peck-0C"), ("main", "Ar", "Peck-15C")]
+        @test isempty(Peck(quantity=:k)) && isempty(Peck(quantity=:nk))
+        @test_throws ArgumentError search("Ar"; quantity=:eps)
+        # λ: the range of the data (0.4679–2.0587 µm for Peck), or the whole of an interval
+        @test Peck(λ=0.5) == Peck(λ=500u"nm") == Peck(λ=(500, "nm")) == Peck(λ=2u"eV") == Peck()
+        @test Peck(λ=(0.5, 2)) == Peck(λ=(500u"nm", 2u"μm")) == Peck(λ=((500, 2000), "nm")) == Peck()
+        @test Peck(λ=((2.5, 0.7), "eV")) == Peck()                # reciprocal units: any order
+        @test Peck(λ=0.4679) == Peck(λ=2.0587) == Peck()          # ends included
+        @test isempty(Peck(λ=0.45)) && isempty(Peck(λ=(0.45, 0.5))) && isempty(Peck(λ=3))
+        @test isempty(Peck(λ=0.5, quantity=:k))
+        @test Peck(λ=0.5, quantity=:n) == Peck()
+        # λrange(m) without quantity: the overlap of n (0.4–0.7 µm) and k (0.33–0.7 µm) for F1
+        @test ("specs", "HIKARI-optical", "F1") ∉ ids(search("F1"; book="HIKARI-optical", λ=0.35))
+        @test ("specs", "HIKARI-optical", "F1") in ids(search("F1"; book="HIKARI-optical", λ=0.35, quantity=:k))
+        @test_throws ArgumentError search("Ar"; λ=(1, 2, 3))
+        @test_throws ArgumentError search("Ar"; λ=1u"kg")
+        # Pages that fail to load are skipped, with a warning
+        bad = @test_logs (:warn, r"Skipped 1 page that could not be loaded: main/AgGaSe2/Boyd-o") search(book="AgGaSe2", λ=1)
+        @test !isempty(bad) && ("main", "AgGaSe2", "Boyd-o") ∉ ids(bad)
+        # Loading and display
+        m = sapphire[1]
+        @test RefractiveMaterial(m).id == m.id
+        @test RefractiveMaterial(m)(0.5) == RefractiveMaterial(m.id...)(0.5)
+        @test repr(m) == "PageMatch(\"main\", \"Al2O3\", \"Malitson-o\")"
+        @test repr(MIME"text/plain"(), search("Peck"; book="Ar")) == """
+            2 matches:
+            1  main/Ar/Peck-0C   Peck and Fisher 1964: n 0.47–2.06 µm; 0 °C [Gas] (Ar (Argon))
+            2  main/Ar/Peck-15C  Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C [Gas] (Ar (Argon))"""
+        @test repr(MIME"text/plain"(), search("Peck-15C"; book="Ar")) ==
+              "1 match:\n1  main/Ar/Peck-15C  Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C [Gas] (Ar (Argon))"
+        @test repr(MIME"text/plain"(), search("Unobtainium")) == "No matches"
+        limited = sprint(show, MIME"text/plain"(), SiO2; context=(:limit => true, :displaysize => (10, 80)))
+        @test countlines(IOBuffer(limited)) == 7 && endswith(limited, "\n⋮  ($(length(SiO2) - 5) more)")
+        @test countlines(IOBuffer(repr(MIME"text/plain"(), SiO2))) == length(SiO2) + 1
+        # Another database: about.yml names, HTML, a page that fails to load
+        mktempdir() do dir
+            write(joinpath(dir, "catalog-nk.yml"), """
+                - DIVIDER: "Research data"
+                - SHELF: main
+                  name: "MAIN"
+                  content:
+                    - BOOK: Ux
+                      name: "Ux<sub>2</sub> (test material)"
+                      content:
+                        - DIVIDER: "Bulk &amp; film"
+                        - PAGE: Good
+                          name: "Good 2020: n 0.4–2.06 µm"
+                          data: main/Ux/nk/Good.yml
+                        - PAGE: Broken
+                          name: "Broken"
+                          data: main/Ux/nk/Broken.yml
+                """)
+            mkpath(joinpath(dir, "data", "main", "Ux", "nk"))
+            cp(joinpath(RefractiveIndex.default_database().root, "data", "main", "Ar", "nk", "Peck-15C.yml"),
+               joinpath(dir, "data", "main", "Ux", "nk", "Good.yml"))
+            write(joinpath(dir, "data", "main", "Ux", "nk", "Broken.yml"), "DATA:\n  - type: formula 2\n")
+            write(joinpath(dir, "data", "main", "Ux", "about.yml"), """
+                NAMES:
+                  - Unobtainium
+                  - Ux<sub>2</sub>
+                ABOUT: |
+                    Not a real material (argon data).
+                """)
+            db = RefractiveIndex.Database(dir)
+            # The index is built once per database, from any thread
+            indexes = Vector{Any}(undef, 8)
+            Threads.@threads for i in eachindex(indexes)
+                indexes[i] = RefractiveIndex._search_index(db)
+            end
+            @test all(x -> x === indexes[1], indexes)
+            found = search("unobtainium"; database=db)
+            @test ids(found) == [("main", "Ux", "Good"), ("main", "Ux", "Broken")]
+            @test found[1].bookname == "Ux2 (test material)" && found[1].divider == "Bulk & film"
+            @test found[1].database === db
+            @test RefractiveMaterial(found[1])(0.5) == RefractiveMaterial("main", "Ar", "Peck-15C")(0.5)
+            @test ids(search("ux2 bulk"; database=db)) == ids(found)
+            @test isempty(search("argon"; database=db))           # ABOUT text is not searched
+            @test isempty(search("Unobtainium"))                  # the default database
+            @test ids(@test_logs (:warn, r"main/Ux/Broken") search(λ=0.5; database=db)) == [("main", "Ux", "Good")]
+        end
+    end
+
     @testset "Unit parsing" begin
         MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
         @test MgLiTaO3(450e-9, "m") ≈ 2.2373000025056826

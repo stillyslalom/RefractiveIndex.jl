@@ -19,6 +19,12 @@ include("thermal.jl")
 include("material.jl")
 include("units.jl")
 include("nonlinear.jl")
+include("search.jl")
+
+# `search` is public but not exported, as the name is too generic: `RefractiveIndex.search`
+@static if VERSION >= v"1.11.0-DEV.469"
+    eval(Meta.parse("public search, PageMatch"))
+end
 
 # Pages of the included database by (shelf, book, page), for code that lists them.
 # Same as `keys(default_database())`.

@@ -103,6 +103,21 @@
   `ArgumentError`. The constants are parsed when the page is loaded (`m.thermal`, a
   `RefractiveIndex.ThermalDispersion`); evaluation is allocation-free, and `T=nothing`
   (the default) is unchanged. k has no temperature model.
+- **Finding pages.** `RefractiveIndex.search(query; shelf, book, quantity, λ, database)`
+  finds pages of the n,k catalog (not yet the n₂ catalog) without their exact ids, like
+  `search` of the Python package toftul/refractiveindex 1.3. Each word of `query` must appear (ignoring case, with spaces
+  and underscores counted as the same) in the book or page id, the book or page name, the
+  heading above the page in its book, or the other names of its material from the
+  database's `about.yml` files (so `"sapphire"` finds `main/Al2O3`, `"fused silica"` finds
+  `glass/fused_silica` first, then `main/SiO2`). Matches are ranked: book id, then a whole
+  word of the book name or of these names, then part of the book id, then elsewhere.
+  `shelf`/`book` restrict the search (unknown ids throw an `ArgumentError` naming similar
+  ones); `quantity=:n`, `:k` or `:nk` keeps pages with n, k, or both; `λ` keeps pages whose
+  data covers a wavelength or the whole of an interval, in µm, Unitful units or
+  `(value, "unit")`. The result is a `Vector{RefractiveIndex.PageMatch}` that prints one
+  line per page; `RefractiveMaterial(match)` loads one. The `quantity` and `λ` filters load
+  the candidate pages (about 3 s for all of them, once per session); pages that fail to
+  load are skipped with a warning. `search` is not exported (it is `public` on Julia 1.11+).
 
 ### Performance
 

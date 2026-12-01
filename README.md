@@ -70,6 +70,28 @@ julia> NBK7(0.58756), NBK7(0.58756; T=333.15), NBK7(0.58756; T=60u"°C")
 (1.5168001097398938, 1.5169156887390853, 1.5169156887390853)
 ```
 
+To find pages without knowing their ids, `RefractiveIndex.search` matches words against the ids and names of the n,k catalog and the other names of each material (e.g. "sapphire" for Al₂O₃), and can keep only the pages with n or k data (`quantity=:n`, `:k`, `:nk`) covering a wavelength or an interval (`λ`, in µm, with Unitful units, or as `(value, "unit")`):
+```julia
+julia> matches = RefractiveIndex.search("sapphire"; quantity=:nk, λ=10)
+6 matches:
+1  main/Al2O3/Querry-o             Querry 1985: α-Al2O3 (Sapphire); n,k(o) 0.21–55.6 µm [Crystal] (Al2O3 (Aluminium sesquioxide, Sapphire, Alumina))
+2  main/Al2O3/Querry-e             Querry 1985: α-Al2O3 (Sapphire); n,k(e) 0.21–55.6 µm [Crystal] (Al2O3 (Aluminium sesquioxide, Sapphire, Alumina))
+3  main/Al2O3/Rodriguez_de_Marcos  Rodríguez de Marcos et al. 2025: n,k 3.1e-6–993 µm [Thin film] (Al2O3 (Aluminium sesquioxide, Sapphire, Alumina))
+4  main/Al2O3/Franta               Franta et al. 2015: n,k 0.114–125 µm [Thin film] (Al2O3 (Aluminium sesquioxide, Sapphire, Alumina))
+5  main/Al2O3/Kischkat             Kischkat et al. 2012: n,k 1.54–14.3 µm [Thin film] (Al2O3 (Aluminium sesquioxide, Sapphire, Alumina))
+6  main/Al2O3/Querry               Querry 1985: Thin film (oxidized Al mirror); n,k 0.21–12.5 µm [Thin film] (Al2O3 (Aluminium sesquioxide, Sapphire, Alumina))
+
+julia> Al2O3 = RefractiveMaterial(matches[1])
+Al2O3 (Querry 1985: α-Al2O3 (Sapphire); n,k(o) 0.21–55.6 µm)
+  n: tabulated, 0.21–55.5556 µm
+  k: tabulated, 0.21–55.5556 µm
+
+julia> RefractiveIndex.search("argon"; λ=(1550, "nm"))
+2 matches:
+1  main/Ar/Peck-0C   Peck and Fisher 1964: n 0.47–2.06 µm; 0 °C [Gas] (Ar (Argon))
+2  main/Ar/Peck-15C  Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C [Gas] (Ar (Argon))
+```
+
 The [n₂ database](https://refractiveindex.info/n2) of nonlinear refractive indices (n = n₀ + n₂I) is loaded with `NonlinearMaterial`, by shelf, book and page or by its URL. Calling it gives n₂ in m²/W, interpolated between the tabulated wavelengths; most pages give a single wavelength. `conditions` gives the measurement method and pulse duration (s):
 ```julia
 julia> SiO2 = NonlinearMaterial("main", "SiO2", "Milam")
