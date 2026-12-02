@@ -38,6 +38,8 @@ julia> Ar(532, "nm")
 1.0002679711455778
 ```
 
+Unitful.jl support loads as a package extension. Common unit strings (`"nm"`, `"µm"`, `"Å"`, `"eV"`, `"THz"`, `"cm-1"`, ...) work without it; `using Unitful` adds quantity arguments and parses any other unit string.
+
 Database entries with both refractive index (`n`) and extinction coefficient (`k`) data are combined into a single `RefractiveMaterial`, even when `n` and `k` come from separate tables or formulas with different wavelength ranges:
 ```julia
 julia> SiO = RefractiveMaterial("main", "SiO", "Hass")

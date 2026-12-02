@@ -79,6 +79,10 @@ or `"1/cm"`) are converted to vacuum wavelength via `λ = hc/E = c/f = 1/ν̃`. 
 (`rad/s`, `rad/m`, `Hz2π`, `rps`) throw an `ArgumentError`: because Unitful.jl treats `rad`
 as dimensionless, `ω` cannot be distinguished from `f = ω/2π` by dimension alone.
 
+Built-in unit strings cover common lengths (`"nm"`, `"µm"`, `"mm"`, `"Å"`, ...) and the
+spectral units above. Run `using Unitful` to pass quantities or other unit strings (such as
+`"inch"`).
+
 See also [`dispersion`](@ref), [`extinction`](@ref), [`permittivity`](@ref), and
 [`λrange`](@ref).
 
@@ -299,9 +303,6 @@ function RefractiveMaterial(; n=nothing, k=nothing, name::AbstractString="custom
                               ndata, kdata, nrange, krange, _thermal(props, conds), conds, props,
                               Dict{Symbol, Any}[], extrapolate)
 end
-
-_µm(λ::Real) = Float64(λ)
-_µm(λ::AbstractQuantity) = _wavelength(λ)
 
 # Materials store `Formula{Float64}`; convert other floating-point coefficient types
 _float64_formula(f::Formula{Float64}) = f
@@ -583,7 +584,7 @@ julia> NBK7(587.56u"nm"; T=60u"°C")
 ```
 """
 function dispersion(m::RefractiveMaterial, λ::Real; extrapolate::Bool=getfield(m, :extrapolate),
-                    T::Union{Nothing, Real, AbstractQuantity}=nothing)
+                    T::Union{Nothing, Number}=nothing)
     n = m.n
     n === nothing && _throw_no_data(m, "refractive index")
     λ = Float64(λ)
@@ -638,7 +639,7 @@ julia> permittivity(SiO, 0.6; convention=:engineering)
 """
 function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physics,
                       extrapolate::Bool=getfield(m, :extrapolate),
-                      T::Union{Nothing, Real, AbstractQuantity}=nothing)
+                      T::Union{Nothing, Number}=nothing)
     convention in (:physics, :engineering) ||
         throw(ArgumentError("convention must be :physics or :engineering, got $(repr(convention))"))
     n = dispersion(m, λ; extrapolate, T)
@@ -647,6 +648,6 @@ function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physi
     return ñ * ñ
 end
 
-# Unitful and unit-string methods are defined in units.jl
+# Quantity and unit-string methods are defined in units.jl
 (m::RefractiveMaterial)(λ; kw...) = dispersion(m, λ; kw...)
 (m::RefractiveMaterial)(λ, unit::AbstractString; kw...) = dispersion(m, λ, unit; kw...)

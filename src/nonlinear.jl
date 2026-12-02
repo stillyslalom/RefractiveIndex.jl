@@ -150,8 +150,7 @@ end
 
 ## Evaluation
 
-(m::NonlinearMaterial)(λ::Real; extrapolate::Bool=false) = _n2(m, Float64(λ), extrapolate)
-(m::NonlinearMaterial)(λ::AbstractQuantity; extrapolate::Bool=false) = _n2(m, _wavelength(λ), extrapolate)
+(m::NonlinearMaterial)(λ::Number; extrapolate::Bool=false) = _n2(m, _µm(λ), extrapolate)
 (m::NonlinearMaterial)(λ::Real, unit::AbstractString; extrapolate::Bool=false) =
     _n2(m, _wavelength(λ, unit), extrapolate)
 

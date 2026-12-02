@@ -4,7 +4,6 @@ using PrecompileTools
 using DelimitedFiles: readdlm
 using Artifacts: @artifact_str, artifact_hash, artifact_path
 using YAML
-using Unitful: Unitful, @u_str, uparse, ustrip, unit, dimension, NoDims, AbstractQuantity
 
 import Base: show
 
