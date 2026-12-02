@@ -1,7 +1,5 @@
 ## Precompilation
 @setup_workload begin
-    # Putting some things in `setup` can reduce the size of the
-    # precompile file and potentially make loading faster.
     midrange((λmin, λmax)) = λmin + 0.5(λmax - λmin)
 
     function exercise(material)
@@ -35,11 +33,11 @@
             exercise(RefractiveMaterial("main", "ZnO", "Stelling"))
             exercise(RefractiveMaterial("main", "SiO", "Hass"))                 # tabulated n + tabulated k
             exercise(RefractiveMaterial("specs", "HIKARI-optical", "F1"))       # formula + tabulated k
-            exercise(RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7"))    # temperature coefficients
+            exercise(RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7"))    # thermal dispersion
             exercise(RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=MgAl2O4&page=Tropf"))
             exercise_n2(NonlinearMaterial("main", "SiO2", "Milam"))             # n2 catalog
             show(stdout, MIME"text/plain"(), search("Peck"; book="Ar", λ=0.5))
         end
-        empty!(SEARCH_INDEXES)  # built again at run time, from the database's location then
+        empty!(SEARCH_INDEXES)  # rebuilt lazily at runtime from the active artifact path
     end
 end

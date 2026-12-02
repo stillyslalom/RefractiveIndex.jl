@@ -21,19 +21,18 @@ include("units.jl")
 include("nonlinear.jl")
 include("search.jl")
 
-# `search` is public but not exported, as the name is too generic: `RefractiveIndex.search`
+# Public API left unexported to avoid name collisions
 @static if VERSION >= v"1.11.0-DEV.469"
     eval(Meta.parse("public search, PageMatch"))
 end
 
-# Pages of the included database by (shelf, book, page), for code that lists them.
-# Same as `keys(default_database())`.
+# Legacy alias for the bundled n,k catalog index (same keys as `default_database()`)
 const RI_LIB = DEFAULT_INDEX
 
-include("precompile.jl")            # loads the catalog and runs a workload
+include("precompile.jl")
 
-_load_default_index!()               # if the precompile workload did not run
+_load_default_index!()  # fallback when precompile workloads are disabled
 _set_default_database!()
-__init__() = _set_default_database!()  # at run time, with the artifact's current location
+__init__() = _set_default_database!()  # resolve artifact path at runtime for relocatability
 
 end

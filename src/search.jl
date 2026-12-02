@@ -1,13 +1,13 @@
-## Finding pages by text, shelf, book and the range of their data
+## Catalog search
 
 """
     RefractiveIndex.PageMatch
 
-A page of the database found by [`RefractiveIndex.search`](@ref). `RefractiveMaterial(match)`
-loads it, from the database that was searched.
+Catalog search result returned by [`RefractiveIndex.search`](@ref). Pass directly to
+`RefractiveMaterial(match)` to load the corresponding entry.
 
-Fields: `id` (shelf, book, page), `name` (the page name in the catalog), `bookname`,
-`divider` (the heading above the page in its book, or `""`), and `database`.
+Fields: `id` (`(shelf, book, page)`), `name` (catalog page title), `bookname`, `divider`
+(section heading within the book, or `""`), and `database`.
 """
 struct PageMatch
     id::NTuple{3, String}
@@ -19,40 +19,36 @@ end
 
 RefractiveMaterial(match::PageMatch) = RefractiveMaterial(match.id...; database=match.database)
 
-# A page in the search index. Text fields are as displayed (HTML tags removed); `text`,
-# `book` and `names` are their `_searchable` forms, for matching.
+# Indexed catalog entry with HTML stripped for display and lowercased/space-normalized
+# strings (`text`, `book`, `names`) precomputed for query matching.
 struct SearchEntry
     id::NTuple{3, String}
     name::String
     bookname::String
     divider::String
-    text::String     # book and page ids, names, divider and about.yml names, one per line
-    book::String     # the book id
-    names::String    # the book name and the about.yml names, one per line
+    text::String     # newline-joined book/page IDs, titles, divider, and about.yml aliases
+    book::String     # normalized book ID
+    names::String    # newline-joined book title and about.yml aliases
 end
 
 struct SearchIndex
-    entries::Vector{SearchEntry}  # in catalog order
-    # The wavelength ranges of the data of the pages loaded so far: n, k, both n and k
-    # (overlap), and all data (`λrange(m)`), NaN if none; or, if the page fails to load,
-    # the type of the error
+    entries::Vector{SearchEntry}  # catalog order
+    # Cached (n, k, nk_overlap, any_overlap) wavelength intervals per loaded page, or
+    # exception type name if loading failed
     ranges::Dict{NTuple{3, String}, Union{String, NTuple{4, NTuple{2, Float64}}}}
 end
 
-# Built when a database is first searched, by the path of its database/ folder
 const SEARCH_INDEXES = Dict{String, SearchIndex}()
 const SEARCH_LOCK = ReentrantLock()
 
 const HTML_ENTITIES = ("&amp;" => "&", "&lt;" => "<", "&gt;" => ">", "&quot;" => "\"", "&#39;" => "'", "&nbsp;" => " ")
 
-# Catalog and about.yml names are HTML: "SiO<sub>2</sub>" is "SiO2"
+# Strip HTML markup (e.g. "SiO<sub>2</sub>" -> "SiO2") and decode common entities
 _plaintext(s) = replace(replace(string(s), r"<[^>]*>" => ""), HTML_ENTITIES...)
 
-# Text as compared by `search`: lower case, underscores as spaces
 _searchable(s::AbstractString) = lowercase(replace(s, '_' => ' '))
 
-# The alternative names of the material of a data folder: the NAMES of the about.yml files
-# in it and its parent folders up to data/ (e.g. main/Al2O3/about.yml lists "Sapphire").
+# Collect `NAMES` aliases from `about.yml` in `dir` and its parent directories under `data/`
 function _about_names!(cache::Dict{String, Vector{String}}, data::String, dir::AbstractString)
     (isempty(dir) || dir == ".") && return String[]
     get(cache, dir, nothing) !== nothing && return cache[dir]
@@ -90,7 +86,7 @@ function SearchIndex(db::Database)
                     continue
                 end
                 id = (string(shelf["SHELF"]), string(book["BOOK"]), string(page["PAGE"]))
-                (id in seen || !haskey(db.nk, id)) && continue  # as in `read_catalog`
+                (id in seen || !haskey(db.nk, id)) && continue
                 push!(seen, id)
                 name = _plaintext(something(get(page, "name", nothing), ""))
                 names = _about_names!(about, data, dirname(db.nk[id].path))
@@ -105,7 +101,6 @@ end
 
 _search_index(db::Database) = @lock SEARCH_LOCK get!(() -> SearchIndex(db), SEARCH_INDEXES, db.root)
 
-# Whether `word` occurs in `text` as a whole word (not next to a letter or digit)
 function _wholeword(word::AbstractString, text::AbstractString)
     isword(c) = isletter(c) || isnumeric(c)
     for r in findall(word, text; overlap=true)
@@ -117,13 +112,10 @@ function _wholeword(word::AbstractString, text::AbstractString)
     return false
 end
 
-# The rank of a query word or phrase for a page: 0 if it is the book id, 1 if it is a whole
-# word of the book name or an about.yml name, 2 if it is part of the book id, 3 otherwise
+# Relevance tier: 0 = exact book ID, 1 = whole-word title/alias match, 2 = book ID substring, 3 = other
 _tier(e::SearchEntry, w::AbstractString) =
     w == e.book ? 0 : _wholeword(w, e.names) ? 1 : occursin(w, e.book) ? 2 : 3
 
-# The rank of a page for the query words (best of the words and of the whole query), or
-# `nothing` if a word is not in its text
 function _tier(e::SearchEntry, words::Vector{<:AbstractString}, phrase::AbstractString)
     best = 3
     for w in words
@@ -134,7 +126,6 @@ function _tier(e::SearchEntry, words::Vector{<:AbstractString}, phrase::Abstract
     return best
 end
 
-# The catalog ids given as `shelf=` or `book=`: a Set, or `nothing` for any
 _search_ids(::Nothing, _, _) = nothing
 _search_ids(id::Union{AbstractString, Symbol}, what, ids) = _search_ids((id,), what, ids)
 function _search_ids(given, what, ids)
@@ -153,7 +144,6 @@ function _search_ids(given, what, ids)
     return found
 end
 
-# The wavelength interval (λmin, λmax) in µm of the `λ=` keyword of `search`
 _micron(x::Real) = Float64(x)
 _micron(x::AbstractQuantity) = _wavelength(x)
 _search_λ(::Nothing) = nothing
@@ -162,8 +152,8 @@ _search_λ((x, u)::Tuple{Real, AbstractString}) = (w = _wavelength(x, u); (w, w)
 _search_λ(((a, b), u)::Tuple{Tuple{Real, Real}, AbstractString}) = minmax(_wavelength(a, u), _wavelength(b, u))
 _search_λ((a, b)::Tuple{Union{Real, AbstractQuantity}, Union{Real, AbstractQuantity}}) = minmax(_micron(a), _micron(b))
 _search_λ(λ) = throw(ArgumentError(
-    "λ must be a wavelength (µm or a Unitful quantity), a (value, unit) tuple such as " *
-    "(1550, \"nm\"), or an interval (min, max), ((min, max), unit); got $(repr(λ))"))
+    "λ must be a wavelength (µm or Unitful), a (value, unit) tuple such as " *
+    "(1550, \"nm\"), or an interval (min, max) / ((min, max), unit); got $(repr(λ))"))
 
 function _page_ranges(db::Database, id)
     m = try
@@ -176,16 +166,15 @@ function _page_ranges(db::Database, id)
         λrange(m)
     catch e
         e isa ArgumentError || rethrow()
-        NO_RANGE  # n and k do not overlap
+        NO_RANGE  # disjoint n and k ranges
     end
     n = m.n === nothing ? NO_RANGE : m.nrange
     k = m.k === nothing ? NO_RANGE : m.krange
     return (n, k, m.n === nothing || m.k === nothing ? NO_RANGE : nk(m), nk(m))
 end
 
-# The ranges of the data of pages `ids` (see `SearchIndex`), loading the pages not loaded
-# before. (Loading on several threads was slower: 3.8 s for all pages on 4 threads, 6.7 s
-# on 8, against 3.2 s on one.)
+# Populate and return cached wavelength ranges for `ids` (single-threaded: YAML.jl loading
+# contends under `@threads`, benchmarking at 3.2 s on 1 thread vs. 6.7 s on 8 threads).
 function _ranges(db::Database, index::SearchIndex, ids)
     todo = @lock SEARCH_LOCK filter(id -> !haskey(index.ranges, id), ids)
     loaded = [_page_ranges(db, id) for id in todo]
@@ -201,41 +190,36 @@ end
     RefractiveIndex.search(query=nothing; shelf=nothing, book=nothing, quantity=nothing, λ=nothing,
                            database=RefractiveIndex.default_database())
 
-Find pages of the database by text, shelf, book, and the data they have. Returns a
-`Vector` of [`RefractiveIndex.PageMatch`](@ref), best first, which prints one line per page:
-its number, `shelf/book/page`, the page name, the heading above the page in its book in
-brackets, and the book name in parentheses. `RefractiveMaterial(matches[i])` loads a page.
+Search the `n,k` catalog by text, shelf, book, available optical constants, and wavelength
+coverage. Returns a `Vector{RefractiveIndex.PageMatch}` ordered by relevance; pass any
+element to `RefractiveMaterial(match)` to load it.
 
-- `query`: words to find, e.g. `"SiO2"`, `"sapphire"` or `"SiO2 Malitson"`. Each word must
-  appear in the book or page id, the book or page name, the heading above the page, or the
-  other names of its material (the `NAMES` of the database's `about.yml` files, e.g.
-  "Sapphire" and "Corundum" for Al₂O₃). Case, and spaces versus underscores, do not matter.
-  Without a query, all pages match.
-- `shelf`, `book`: a shelf or book id (or a collection of them) to search in, e.g.
-  `shelf="glass"`. As in [`RefractiveMaterial`](@ref), spaces and underscores count as
-  the same; an id that is not in the catalog throws an `ArgumentError` naming similar ids.
-- `quantity`: keep only the pages with refractive index data (`:n`), extinction data
-  (`:k`), or both (`:nk`).
-- `λ`: keep only the pages whose data covers this wavelength: a value in µm, a Unitful
-  quantity (a length, or a photon energy, frequency or wavenumber), a value and a unit
-  string such as `(1550, "nm")`, or the whole of an interval: `(0.4, 0.7)`,
-  `(400u"nm", 700u"nm")` or `((400, 700), "nm")`. The range checked is [`λrange`](@ref)`(m,
-  quantity)`, or `λrange(m)` (where all the data of the page is valid) without `quantity`.
+- `query`: whitespace-separated search terms (e.g. `"SiO2"`, `"sapphire"`, or
+  `"SiO2 Malitson"`). Every term must match (case-insensitively, treating spaces and
+  underscores as equivalent) across the book/page IDs, titles, section divider, or material
+  aliases in `about.yml` (such as `"Sapphire"` and `"Corundum"` for `Al2O3`). If `nothing`,
+  all entries match.
+- `shelf`, `book`: restrict results to a shelf or book ID (or collection of IDs), e.g.
+  `shelf="glass"`. Unknown IDs throw an `ArgumentError` suggesting close matches.
+- `quantity`: require refractive index data (`:n`), extinction data (`:k`), or overlapping
+  `n` and `k` data (`:nk`).
+- `λ`: require coverage of a single wavelength or an entire wavelength interval. Accepts a
+  number in µm, a Unitful spectral quantity, a `(value, "unit")` tuple such as
+  `(1550, "nm")`, or a 2-tuple interval such as `(0.4, 0.7)`, `(400u"nm", 700u"nm")`, or
+  `((400, 700), "nm")`. Checked against `λrange(m, quantity)` when `quantity` is set, or
+  `λrange(m)` otherwise.
 
-Matches are ranked: first pages whose book id is a query word (or the whole query), then
-those with a query word as a whole word of the book name or the other names of the
-material, then those whose book id contains a query word, then the others; each group in
-catalog order.
+Matches are ranked by exact book ID match, whole-word match in the book title or `about.yml`
+aliases, substring match in the book ID, and finally page/divider matches, preserving
+catalog order within each tier.
 
-The text index of a database is built the first time it is searched. The `quantity` and
-`λ` filters load the pages that match the other criteria (all ~3600 pages take about
-3 s); their ranges are kept for later searches of the same database. Pages that fail to
-load are skipped, with a warning.
+Text indexes are built lazily on first search per database. Filtering by `quantity` or `λ`
+loads candidate pages once (~3 s for the full catalog) and caches their wavelength ranges;
+malformed upstream pages are skipped with a warning.
 
-Only the n,k catalog is searched, not the n₂ catalog of [`NonlinearMaterial`](@ref).
-
-The REPL shows as many matches as fit on the screen; `show(stdout, MIME"text/plain"(),
-matches)` prints them all.
+Only `catalog-nk.yml` is searched (not the `n₂` catalog used by [`NonlinearMaterial`](@ref)).
+In the REPL, output is truncated to the terminal height; call
+`show(stdout, MIME"text/plain"(), matches)` to print every match.
 
 # Examples
 ```julia-repl
@@ -279,7 +263,7 @@ julia> RefractiveIndex.search("argon"; λ=(1550, "nm"))
 function search(query::Union{Nothing, AbstractString}=nothing; shelf=nothing, book=nothing,
                 quantity::Union{Nothing, Symbol}=nothing, λ=nothing, database::Database=default_database())
     quantity in (nothing, :n, :k, :nk) ||
-        throw(ArgumentError("quantity must be :n, :k or :nk, got $(repr(quantity))"))
+        throw(ArgumentError("quantity must be :n, :k, or :nk, got $(repr(quantity))"))
     interval = _search_λ(λ)
     index = _search_index(database)
     shelves = _search_ids(shelf, "shelf", unique(e.id[1] for e in index.entries))
@@ -300,7 +284,7 @@ function search(query::Union{Nothing, AbstractString}=nothing; shelf=nothing, bo
         ranges = _ranges(database, index, [e.id for e in found])
         failed = [string(join(e.id, '/'), " (", r, ")") for (e, r) in zip(found, ranges) if r isa String]
         isempty(failed) || @warn "Skipped $(length(failed)) page$(length(failed) == 1 ? "" : "s") that could not be loaded: " *
-            "$(join(failed, ", ")). RefractiveMaterial(shelf, book, page) shows the error."
+            "$(join(failed, ", ")). Call RefractiveMaterial(shelf, book, page) to inspect the error."
         keep = map(ranges) do r
             r isa String && return false
             range = r[q]
@@ -333,7 +317,7 @@ function show(io::IO, ::MIME"text/plain", matches::AbstractVector{PageMatch})
     end
     print(io, n, n == 1 ? " match:" : " matches:")
     shown = get(io, :limit, false) ? min(n, max(displaysize(io)[1] - 5, 1)) : n
-    shown == n - 1 && (shown = n)  # the line for the rest would take the same room
+    shown == n - 1 && (shown = n)  # avoid replacing a single final row with "... (1 more)"
     indices = collect(eachindex(matches))[1:shown]
     paths = [join(matches[i].id, '/') for i in indices]
     iw, pw = maximum(i -> ndigits(i), indices), maximum(textwidth, paths)

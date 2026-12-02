@@ -1,8 +1,7 @@
 const CatalogIndex = Dict{NTuple{3, String}, NamedTuple{(:name, :path), Tuple{String, String}}}
 
-# The pages of a catalog file (catalog-nk.yml or catalog-n2.yml) by (shelf, book, page): their
-# names and data file paths relative to `data/`. A page listed twice in a book keeps its
-# first entry.
+# Parse catalog-nk.yml or catalog-n2.yml into a (shelf, book, page) => (name, path) dict.
+# Duplicate page IDs within a book retain their first entry.
 function read_catalog(file::AbstractString)
     index = CatalogIndex()
     for shelf in YAML.load_file(file; dicttype=Dict{String, Any})
@@ -19,15 +18,13 @@ function read_catalog(file::AbstractString)
     return index
 end
 
-# Ids with spaces as underscores. Most ids use underscores for spaces, a few contain spaces
-# (e.g. the book "C6H12_n - polymethylpentene"); ids written either way find the page.
+# Normalize spaces to underscores so IDs like "C6H12_n - polymethylpentene" match either form
 _underscored(s::AbstractString) = replace(s, ' ' => '_')
 _underscored(key::NTuple{3, String}) = map(_underscored, key)
 
 const NormalizedIndex = Dict{NTuple{3, String}, Vector{NTuple{3, String}}}
 
-# The (shelf, book, page) keys of a catalog by their `_underscored` form. More than one key
-# per entry if the catalog has ids that differ only in spaces and underscores.
+# Map normalized (underscored) IDs back to exact catalog keys
 function normalized_index(index::CatalogIndex)
     normalized = NormalizedIndex()
     for key in keys(index)
@@ -40,16 +37,15 @@ end
 """
     RefractiveIndex.Database(path)
 
-A copy of the refractiveindex.info database. `path` is its `database/` folder, the one with
-`catalog-nk.yml` and `data/`, e.g. in a clone of
-[refractiveindex.info-database](https://github.com/polyanskiy/refractiveindex.info-database).
-Pass it as `database=` to [`RefractiveMaterial`](@ref) to load pages from it instead of
-from the copy included with the package ([`RefractiveIndex.default_database()`](@ref)).
+Load a local copy of the [refractiveindex.info database](https://github.com/polyanskiy/refractiveindex.info-database)
+from its `database/` directory (containing `catalog-nk.yml` and `data/`). Pass the resulting
+object via `database=db` to [`RefractiveMaterial`](@ref), [`NonlinearMaterial`](@ref),
+or [`RefractiveIndex.search`](@ref) in place
+of [`RefractiveIndex.default_database()`](@ref).
 
-`keys(db)` lists the `(shelf, book, page)` of all pages of the n,k catalog
-(`catalog-nk.yml`), and `length(db)` counts them. The pages of the nonlinear refractive
-index catalog (`catalog-n2.yml`), loaded with [`NonlinearMaterial`](@ref), are listed by
-`keys(db.n2)`; a copy of the database without `catalog-n2.yml` has none.
+`keys(db)` and `length(db)` iterate and count `(shelf, book, page)` entries in the `n,k`
+catalog (`catalog-nk.yml`). Nonlinear refractive index entries from `catalog-n2.yml` (when
+present) are stored in `db.n2`.
 
 # Examples
 ```julia-repl
@@ -60,11 +56,11 @@ julia> RefractiveMaterial("main", "Ar", "Peck-15C"; database=db)
 ```
 """
 struct Database
-    root::String         # the database/ folder
+    root::String                 # path to database/ directory
     version::String
     nk::CatalogIndex
-    normalized::NormalizedIndex  # the keys of `nk` by their `_underscored` form
-    n2::CatalogIndex             # the nonlinear index catalog (catalog-n2.yml), maybe empty
+    normalized::NormalizedIndex  # underscored key => exact nk keys
+    n2::CatalogIndex             # catalog-n2.yml entries (empty if absent)
     normalized_n2::NormalizedIndex
 end
 
@@ -74,19 +70,16 @@ Database(root::String, version::String, nk::CatalogIndex, n2::CatalogIndex=Catal
 function Database(root::AbstractString; version::AbstractString=basename(dirname(abspath(root))))
     catalog = joinpath(root, "catalog-nk.yml")
     isfile(catalog) || throw(ArgumentError(
-        "No catalog-nk.yml in $root. Pass the database/ folder of refractiveindex.info-database, " *
-        "the folder with catalog-nk.yml and data/."))
+        "No catalog-nk.yml found in $root. Pass the database/ directory containing catalog-nk.yml and data/."))
     return Database(String(root), String(version), read_catalog(catalog), _read_n2_catalog(root))
 end
 
-# The n2 catalog of the database in folder `root`; empty if there is none (releases before
-# the n2 database was added)
+# Older database releases predate catalog-n2.yml; return an empty index when absent
 function _read_n2_catalog(root)
     catalog = joinpath(root, "catalog-n2.yml")
     return isfile(catalog) ? read_catalog(catalog) : CatalogIndex()
 end
 
-# The index of catalog `:nk` or `:n2` of `db`, and its keys by `_underscored` form
 function _catalog(db::Database, catalog::Symbol)
     catalog === :nk && return db.nk, db.normalized
     catalog === :n2 && return db.n2, db.normalized_n2
@@ -97,14 +90,12 @@ Base.keys(db::Database) = keys(db.nk)
 Base.length(db::Database) = length(db.nk)
 Base.show(io::IO, db::Database) = print(io, "RefractiveIndex.Database(", repr(db.version), ", ", length(db), " pages)")
 
-# The database included with the package (an artifact). Its folder name, e.g.
-# `refractiveindex.info-database-2026-05-24`, and its catalog are read when the package is
-# precompiled. Its location is looked up at run time, so a moved depot or a system image
-# still finds it.
+# Bundled database artifact: catalog dicts are populated at precompile time, while the
+# artifact filesystem path is refreshed in `__init__()` so relocated depots and sysimages work.
 #
-# DB_VERSION is computed with `artifact_hash`/`artifact_path` rather than the `artifact"..."`
-# macro, so that the macro's lookup code is first compiled in the precompile workload and
-# cached (PrecompileTools does not cache code that was compiled before the workload ran).
+# Compute `DB_VERSION` via `artifact_hash`/`artifact_path` rather than `artifact"..."` at
+# top level so that `artifact"..."` is first compiled inside `@compile_workload` (PrecompileTools
+# only serializes methods compiled during the workload).
 const DB_VERSION = let dir = artifact_path(artifact_hash("refractiveindex.info", joinpath(@__DIR__, "..", "Artifacts.toml")))
     only(filter(d -> isdir(joinpath(dir, d)), readdir(dir)))
 end
@@ -115,9 +106,7 @@ const DEFAULT_N2_INDEX = CatalogIndex()
 const DEFAULT_N2_NORMALIZED = NormalizedIndex()
 const DEFAULT_DATABASE = Ref{Database}()
 
-# Filled in the precompile workload, so that the YAML code it compiles is cached with the
-# package (PrecompileTools only caches code first compiled inside the workload); otherwise
-# when the module is loaded.
+# Called inside `@compile_workload` so YAML parsing specializations are cached in the pkgimage
 function _load_default_index!()
     isempty(DEFAULT_INDEX) || return
     merge!(DEFAULT_INDEX, read_catalog(joinpath(_default_root(), "catalog-nk.yml")))
@@ -130,8 +119,7 @@ end
 """
     RefractiveIndex.default_database()
 
-The copy of the refractiveindex.info database included with the package; its release is
-`RefractiveIndex.DB_VERSION`.
+Return the bundled refractiveindex.info [`RefractiveIndex.Database`](@ref) (release `RefractiveIndex.DB_VERSION`).
 """
 default_database() = DEFAULT_DATABASE[]
 
@@ -139,14 +127,11 @@ _set_default_database!() =
     (DEFAULT_DATABASE[] = Database(_default_root(), DB_VERSION, DEFAULT_INDEX, DEFAULT_NORMALIZED,
                                    DEFAULT_N2_INDEX, DEFAULT_N2_NORMALIZED))
 
-## Looking up pages
+## Page lookup
 
-# The catalog key of page `key` of `db`: `key` itself if the catalog has it; otherwise the
-# key that matches it with spaces and underscores counted as the same; otherwise, for a
-# renamed page (see `PAGE_ALIASES`), its current key if `db` has it, with a deprecation
-# warning. Throws a `KeyError` if there is none, after logging similar pages if any.
-# `catalog` is the catalog to look in: `:nk` (`RefractiveMaterial`) or `:n2`
-# (`NonlinearMaterial`, called with no aliases: renamed n2 pages are not tracked).
+# Resolve `(shelf, book, page)` in `db`: try an exact match, then space/underscore
+# normalization, then `aliases` (emitting a deprecation warning). If still missing, log a
+# cross-catalog hint or close matches before throwing `KeyError`.
 function _resolve(db::Database, key::NTuple{3, String}, aliases=PAGE_ALIASES; catalog::Symbol=:nk)
     index, normalized = _catalog(db, catalog)
     what = catalog === :n2 ? "n2 page" : "page"
@@ -155,17 +140,16 @@ function _resolve(db::Database, key::NTuple{3, String}, aliases=PAGE_ALIASES; ca
     if found !== nothing
         length(found) == 1 && return only(found)
         throw(ArgumentError(
-            "$(repr(key)) matches more than one $what of $db when spaces and underscores are " *
-            "counted as the same: $(join(map(repr, found), ", ")). Use one of them as written."))
+            "$(repr(key)) matches multiple $(what)s in $db when treating spaces and underscores " *
+            "as equivalent: $(join(map(repr, found), ", ")). Specify one of these exact IDs."))
     end
     new = _renamed(index, key, aliases)
     if new !== nothing
         loader = catalog === :n2 ? :NonlinearMaterial : :RefractiveMaterial
-        Base.depwarn("Page $(repr(key)) of the refractiveindex.info database was renamed to " *
-                     "$(repr(new)). The old id is deprecated; use $loader$(repr(new)).", loader)
+        Base.depwarn("Database page $(repr(key)) was renamed to $(repr(new)) and is deprecated; " *
+                     "use $loader$(repr(new)) instead.", loader)
         return new
     end
-    # The id of a page of the other catalog, e.g. an n2 page given to RefractiveMaterial
     other, _ = _catalog(db, catalog === :n2 ? :nk : :n2)
     if haskey(other, key)
         @info "No $what $(repr(key)) in $db, but there is " * (catalog === :n2 ?
@@ -179,8 +163,7 @@ function _resolve(db::Database, key::NTuple{3, String}, aliases=PAGE_ALIASES; ca
     throw(KeyError(key))
 end
 
-# The current key of renamed page `key` (written with spaces or underscores), if catalog
-# `index` has it
+# Look up `key` in `aliases` (modulo spaces/underscores) if the target exists in `index`
 function _renamed(index::CatalogIndex, key::NTuple{3, String}, aliases)
     new = get(aliases, key, nothing)
     if new === nothing
@@ -192,7 +175,7 @@ function _renamed(index::CatalogIndex, key::NTuple{3, String}, aliases)
     return new !== nothing && haskey(index, new) ? new : nothing
 end
 
-# Edit (Levenshtein) distance between two strings, by characters
+# Character-level Levenshtein distance
 function _distance(a::AbstractString, b::AbstractString)
     a, b = collect(a), collect(b)
     d = collect(0:length(b))
@@ -205,9 +188,9 @@ function _distance(a::AbstractString, b::AbstractString)
     return d[end]
 end
 
-# How far catalog id `b` is from id `a`, or `nothing` if they are not close: equal up to
-# case and spaces/underscores (0), one or two edits apart (one for short ids), or, with
-# `stem=true`, equal up to the last `-suffix` (3; e.g. pages "Kato-α" and "Kato-x").
+# Similarity score between IDs `a` and `b` (`nothing` if unrelated): 0 if equal ignoring case
+# and spaces/underscores, 1–2 for small edit distance, or 3 when `stem=true` and only the
+# trailing `-suffix` differs (e.g. "Kato-α" vs. "Kato-x").
 function _closeness(a::AbstractString, b::AbstractString; stem::Bool=false)
     a, b = lowercase(_underscored(a)), lowercase(_underscored(b))
     a == b && return 0
@@ -220,10 +203,8 @@ function _closeness(a::AbstractString, b::AbstractString; stem::Bool=false)
     return nothing
 end
 
-# Up to `limit` pages of `db` with ids close to `key`, closest first. A book with the same
-# name on another shelf counts as close (books are sometimes moved between shelves). The old
-# ids of renamed pages count too, for a database older than the id `key`. `catalog` is
-# `:nk` or `:n2`, as for `_resolve`.
+# Return up to `limit` catalog keys close to `key`, including matching books moved across
+# shelves and reverse `aliases` entries (when querying a newer ID against an older database).
 function _similar_pages(db::Database, key::NTuple{3, String}, aliases=PAGE_ALIASES; limit=5, catalog::Symbol=:nk)
     index, _ = _catalog(db, catalog)
     shelf, book, page = key

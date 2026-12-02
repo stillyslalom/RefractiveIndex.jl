@@ -1,32 +1,30 @@
-## Nonlinear refractive index (the n2 catalog of the database)
+## Nonlinear refractive index (`catalog-n2.yml`)
 
 """
     NonlinearMaterial(shelf, book, page; database=RefractiveIndex.default_database())
 
-Load the nonlinear refractive index n₂ data of a page of the
-[refractiveindex.info n2 database](https://refractiveindex.info/n2) (the pages of
-`catalog-n2.yml`, listed by `keys(database.n2)`). Call the material at a wavelength to get
-n₂ in m²/W, the coefficient of the intensity-dependent index n = n₀ + n₂I (I in W/m²):
+Load nonlinear refractive index (`n₂`) data from the
+[refractiveindex.info n₂ catalog](https://refractiveindex.info/n2) (`catalog-n2.yml`, listed
+in `keys(database.n2)`). Calling a `NonlinearMaterial` returns `n₂` in m²/W, defined via the
+intensity-dependent refractive index `n = n₀ + n₂I` (`I` in W/m²):
 
-    m(λ)                         # λ in µm
-    m(λ_with_units)              # any Unitful.jl length
-    m(λ, "nm")                   # value and unit string
-    m(2u"eV"), m(2, "eV")        # photon energy, frequency (THz) or wavenumber (cm⁻¹)
+    m(λ)                         # wavelength in µm
+    m(λ_unitful)                 # any Unitful.jl length
+    m(λ, "nm")                   # numeric value + unit string
+    m(2u"eV"), m(2, "eV")        # photon energy, frequency (THz), or wavenumber (cm⁻¹)
 
-Wavelengths and spectral units are handled as by [`RefractiveMaterial`](@ref). The data are
-tables of n₂ against wavelength, interpolated linearly. Most pages give n₂ at a single
-wavelength (`λrange(m)` is then `(λ, λ)`), and some values are negative (self-defocusing).
-Wavelengths outside the range of the data throw a `DomainError`; pass `extrapolate=true` to
-get the end values of the table instead. n₂ depends strongly on wavelength and pulse
-duration; an extrapolated value is not measured data.
+Wavelength and spectral unit conversions work identically to [`RefractiveMaterial`](@ref).
+Entries store tabulated `n₂` values interpolated linearly across wavelength. Many entries
+report `n₂` at a single wavelength (`λrange(m) == (λ, λ)`), and self-defocusing media have
+`n₂ < 0`. Evaluating outside `λrange(m)` throws a `DomainError`; pass `extrapolate=true` to
+clamp to the nearest endpoint value instead.
 
-The page is identified by its shelf, book and page as in the website's URLs
-(`https://refractiveindex.info/n2?shelf=...&book=...&page=...`), which are matched as for
-`RefractiveMaterial` (spaces and underscores count as the same). There is no table of
-renamed n2 pages. Fields: `name`, `id`, `reference`, `notes`, `n2` (a
-`RefractiveIndex.LinearTable`), `n2range`, `conditions` (the `CONDITIONS` block, e.g.
-`:n2_method`, `:pulse_duration` in s, `:temperature` in K), `properties` and `data` (the raw
-`DATA` entries). See also [`conditions`](@ref) and [`showmetadata`](@ref).
+Catalog IDs and `/n2` URLs (`https://refractiveindex.info/n2?shelf=...&book=...&page=...`)
+treat spaces and underscores interchangeably like `RefractiveMaterial`.
+
+Fields: `name`, `id`, `reference`, `notes`, `n2` (`RefractiveIndex.LinearTable`), `n2range`,
+`conditions` (e.g. `:n2_method`, `:pulse_duration` in s, `:temperature` in K), `properties`,
+and `data`. See also [`λrange`](@ref), [`conditions`](@ref), and [`showmetadata`](@ref).
 
 # Examples
 ```julia-repl
@@ -39,10 +37,10 @@ julia> SiO2(1.053) # n2 in m²/W at λ in µm
 
 julia> using Unitful
 
-julia> SiO2(800u"nm") # interpolated between the values at 0.527 and 1.053 µm
+julia> SiO2(800u"nm") # interpolated between 0.527 and 1.053 µm
 2.8650570342205325e-20
 
-julia> Adair = NonlinearMaterial("main", "SiO2", "Adair") # a single wavelength
+julia> Adair = NonlinearMaterial("main", "SiO2", "Adair") # single-wavelength entry
 SiO2 (Adair et al. 1989)
   n2: 2.46e-20 m²/W at 1.064 µm
 
@@ -65,22 +63,21 @@ SiO2 (Milam 1998)
 """
 struct NonlinearMaterial
     name::String
-    id::NTuple{3, String}             # (shelf, book, page), or empty strings
+    id::NTuple{3, String}             # (shelf, book, page), or ("", "", "")
     reference::String
-    notes::String                     # the NOTES (formerly COMMENTS) field
-    n2::LinearTable                   # n2 in m²/W against λ in µm
-    n2range::Tuple{Float64, Float64}  # wavelength range of `n2` in µm
-    conditions::Dict{Symbol, Any}     # CONDITIONS (and legacy SPECS)
+    notes::String                     # NOTES (formerly COMMENTS)
+    n2::LinearTable                   # n2 (m²/W) vs. λ (µm)
+    n2range::Tuple{Float64, Float64}  # valid λ range in µm
+    conditions::Dict{Symbol, Any}     # CONDITIONS (merged with legacy SPECS)
     properties::Dict{Symbol, Any}     # PROPERTIES
-    data::Vector{Dict{Symbol, Any}}   # the raw DATA entries
+    data::Vector{Dict{Symbol, Any}}   # raw YAML DATA entries
 end
 
 const NO_ALIASES = Dict{NTuple{3, String}, NTuple{3, String}}()
 
 function NonlinearMaterial(shelf, book, page; database::Database=default_database())
     isempty(database.n2) && throw(ArgumentError(
-        "$database has no n2 catalog (catalog-n2.yml): it is a release from before the n2 " *
-        "database was added, or a partial copy."))
+        "$database has no n2 catalog (catalog-n2.yml); use a newer database release."))
     key = _resolve(database, (String(shelf), String(book), String(page)), NO_ALIASES; catalog=:n2)
     metadata = database.n2[key]
     path = joinpath(database.root, "data", metadata.path)
@@ -91,20 +88,20 @@ end
 """
     NonlinearMaterial(url::String; database=RefractiveIndex.default_database())
 
-Load the n2 page of a refractiveindex.info n2 URL, e.g.
-`"https://refractiveindex.info/n2?shelf=main&book=SiO2&page=Milam"`, from the local
-database, as `NonlinearMaterial(shelf, book, page)`. The URL must be an n2 URL (path `/n2`):
-for an n,k URL (`https://refractiveindex.info/?shelf=...`) use [`RefractiveMaterial`](@ref).
+Extract `(shelf, book, page)` from a refractiveindex.info `n₂` URL (e.g.
+`"https://refractiveindex.info/n2?shelf=main&book=SiO2&page=Milam"`) and load the entry from
+the local database. Standard `n,k` URLs without `/n2` are rejected; load those with
+[`RefractiveMaterial`](@ref).
 """
 function NonlinearMaterial(url::String; database::Database=default_database())
     _url_path(url) == "n2" || throw(ArgumentError(
         "Not a refractiveindex.info n2 URL: $url. Expected e.g. " *
-        "https://refractiveindex.info/n2?shelf=main&book=SiO2&page=Milam; for n,k pages " *
-        "(https://refractiveindex.info/?shelf=...) use RefractiveMaterial."))
+        "https://refractiveindex.info/n2?shelf=main&book=SiO2&page=Milam; use " *
+        "RefractiveMaterial for n,k URLs."))
     query = _query_params(url)
     absent = filter(k -> !haskey(query, k), ["shelf", "book", "page"])
     isempty(absent) || throw(ArgumentError(
-        "Invalid refractiveindex.info n2 URL (no $(join(absent, ", ")) parameter): $url. " *
+        "Invalid refractiveindex.info n2 URL (missing $(join(absent, ", "))): $url. " *
         "Expected e.g. https://refractiveindex.info/n2?shelf=main&book=SiO2&page=Milam"))
     NonlinearMaterial(query["shelf"], query["book"], query["page"]; database)
 end
@@ -128,26 +125,24 @@ function _load_nonlinear(path, name, id=("", "", ""))
     return NonlinearMaterial(name, id, reference, notes, n2, n2range, conditions, props, data)
 end
 
-# The n2 table of the DATA entries of a file, with its wavelength range: the first
-# `tabulated n2` entry (the files have one).
 function _n2_table(data)
     for datum in data
         type = string(datum[:type])
-        type == "tabulated n2" || throw(ArgumentError("Unsupported data type \"$type\" in an n2 page"))
+        type == "tabulated n2" || throw(ArgumentError("Unsupported data type \"$type\" in n2 entry"))
         raw = try
             readdlm(IOBuffer(string(datum[:data])), Float64)
         catch e
-            throw(ArgumentError("Cannot read the n2 table: " * first(split(sprint(showerror, e), '\n'))))
+            throw(ArgumentError("Malformed n2 table: " * first(split(sprint(showerror, e), '\n'))))
         end
         return _n2_columns(raw)
     end
     throw(ArgumentError("No n2 data"))
 end
 
-# (A function barrier: `readdlm` is not type-stable.)
+# Function barrier past type-unstable `readdlm`
 function _n2_columns(raw::Matrix{Float64})
     size(raw, 2) == 2 || throw(ArgumentError(
-        "The n2 table must have two columns (wavelength in µm, n2 in m²/W), got $(size(raw, 2))"))
+        "Expected 2 columns in n2 table (λ in µm, n2 in m²/W), got $(size(raw, 2))"))
     raw = _clean_table(raw)
     λ = raw[:, 1]
     return LinearTable(λ, raw[:, 2]), (first(λ), last(λ))
@@ -168,15 +163,14 @@ end
 @noinline function _throw_range(m::NonlinearMaterial, λ, (lo, hi), what)
     data = lo == hi ? "is at $(lo) µm only" : "range is $(lo)–$(hi) µm"
     throw(DomainError(λ, "λ = $λ µm is outside the data of $(m.name): its $what data $data. " *
-        "Pass `extrapolate=true` to get the value at the nearest end of the data instead (see " *
-        "the documentation of `NonlinearMaterial`)."))
+        "Pass `extrapolate=true` to clamp to the nearest endpoint (see `NonlinearMaterial` docs)."))
 end
 
 """
     λrange(m::NonlinearMaterial)
 
-The wavelength range `(λmin, λmax)` in µm of the n2 data of `m`; `λmin == λmax` for a page
-with a single wavelength.
+Return the wavelength interval `(λmin, λmax)` in µm of `m`'s `n₂` data (`λmin == λmax` for
+single-wavelength entries).
 """
 λrange(m::NonlinearMaterial) = m.n2range
 

@@ -1,12 +1,12 @@
-# Dispersion formulas of the refractiveindex.info database, see
+# Dispersion formulas defined by refractiveindex.info:
 # https://refractiveindex.info/database/doc/Dispersion%20formulas.pdf
 
 const FORMULA_NAMES = ("Sellmeier", "Sellmeier-2", "Polynomial", "RefractiveIndex.INFO",
                        "Cauchy", "Gases", "Herzberger", "Retro", "Exotic")
 
-const MAXC = 17  # most coefficients of any formula (formula 1: C0 + 8 Sellmeier terms)
-const MAXR = 8   # most resonance terms
-const MAXL = 8   # highest power of x = λ^g (or 1/x) in a polynomial part
+const MAXC = 17  # max raw coefficients (formula 1: C₁ + 8 Sellmeier pole pairs)
+const MAXR = 8   # max rational resonance terms
+const MAXL = 8   # max degree in x = λ^g or 1/x for Horner evaluation
 
 """
     Formula
@@ -25,8 +25,8 @@ integers, or exceed the fixed sizes, are evaluated directly from their coefficie
 struct Formula
     kind::Int                         # formula number 1–9
     ncoefs::Int
-    coefs::NTuple{MAXC, Float64}      # coefficients as in the database, zero-padded
-    fast::Bool                        # compiled form below is valid
+    coefs::NTuple{MAXC, Float64}      # zero-padded raw coefficients
+    fast::Bool                        # true when compiled Horner representation is active
     g::Int
     npos::Int
     nneg::Int
@@ -47,20 +47,20 @@ function Formula(kind::Integer, c::AbstractVector{<:Real})
     _valid_ncoefs(kind, N) && N <= MAXC ||
         throw(ArgumentError("Invalid formula $kind data: $N coefficients ($(join(c, ' ')))"))
     c = Float64.(c)
-    poly = Pair{Float64, Float64}[]      # exponent of λ => coefficient
-    res = NTuple{3, Float64}[]           # (B, P, power of λ in the numerator)
+    poly = Pair{Float64, Float64}[]      # λ exponent => coefficient
+    res = NTuple{3, Float64}[]           # (B, P, numerator λ power)
     fast = true
-    if kind in (1, 2)       # n² - 1 = C0 + Σ B λ²/(λ² - C)   (C squared for formula 1)
+    if kind in (1, 2)       # n² - 1 = C₁ + Σ B λ²/(λ² - C)   (C squared for formula 1)
         push!(poly, 0.0 => 1 + c[1])
         for i in 2:2:N
             push!(res, (c[i], kind == 1 ? c[i+1]^2 : c[i+1], 2.0))
         end
-    elseif kind in (3, 5)   # n² (3) or n (5) = C0 + Σ C λ^e
+    elseif kind in (3, 5)   # n² (3) or n (5) = C₁ + Σ C λ^e
         push!(poly, 0.0 => c[1])
         for i in 2:2:N
             push!(poly, c[i+1] => c[i])
         end
-    elseif kind == 4        # n² = C0 + Σ C λ^p / (λ² - D^q) + Σ E λ^e
+    elseif kind == 4        # n² = C₁ + Σ C λ^p / (λ² - D^q) + Σ E λ^e
         push!(poly, 0.0 => c[1])
         for i in 2:4:min(N, 9)
             push!(res, (c[i], c[i+2]^c[i+3], c[i+1]))
@@ -68,20 +68,20 @@ function Formula(kind::Integer, c::AbstractVector{<:Real})
         for i in 10:2:N
             push!(poly, c[i+1] => c[i])
         end
-    elseif kind == 6        # n - 1 = C0 + Σ B/(C - λ⁻²) = C0 + Σ (B/C) λ²/(λ² - 1/C)
+    elseif kind == 6        # n - 1 = C₁ + Σ B/(C - λ⁻²) = C₁ + Σ (B/C) λ²/(λ² - 1/C)
         push!(poly, 0.0 => 1 + c[1])
         any(iszero, c[3:2:N]) && (fast = false)
         for i in 2:2:N
             push!(res, (c[i] / c[i+1], 1 / c[i+1], 2.0))
         end
-    elseif kind == 8        # S = C0 + C1 λ²/(λ² - C2) + C3 λ²;  n² = (2S + 1)/(1 - S)
+    elseif kind == 8        # S = C₁ + C₂ λ²/(λ² - C₃) + C₄ λ²;  n² = (2S + 1)/(1 - S)
         append!(poly, [0.0 => c[1], 2.0 => c[4]])
         push!(res, (c[2], c[3], 2.0))
-    else                    # 7 and 9 are evaluated directly
+    else                    # formulas 7 and 9 use direct evaluation
         fast = false
     end
 
-    # Polynomial part as powers of x = λ^g
+    # Group integer polynomial powers in x = λ^g
     g, npos, nneg = 1, 0, 0
     pos, neg = zeros(MAXL + 1), zeros(MAXL)
     exps = [e for (e, _) in poly if e != 0]
@@ -106,15 +106,13 @@ end
 
 formula_name(f::Formula) = FORMULA_NAMES[f.kind]
 
-# Number of coefficients each formula can evaluate without indexing past the end
 _valid_ncoefs(kind, N) =
     kind in (1, 2, 3, 5, 6) ? isodd(N) :
     kind == 4 ? (N in (1, 5) || (N >= 9 && isodd(N))) :
     kind == 7 ? N >= 3 :
     kind == 8 ? N >= 4 :
-    N >= 6  # 9
+    N >= 6  # formula 9
 
-# λ^p for a small integer p
 @inline _ipow(λ, λ2, p) = p == 2 ? λ2 : p == 0 ? 1.0 : p == 1 ? λ : p == 4 ? λ2 * λ2 : Base.power_by_squaring(λ, p)
 
 @inline function _compiled(f::Formula, λ::Float64)
@@ -146,7 +144,7 @@ _valid_ncoefs(kind, N) =
     return s
 end
 
-# Direct evaluation from the coefficients (as in the dispersion formula document)
+# Fallback evaluation directly from raw coefficients
 function _direct(f::Formula, λ::Float64)
     c, N = f.coefs, f.ncoefs
     k = f.kind
@@ -202,8 +200,8 @@ end
 """
     LinearTable(x, y)
 
-Piecewise-linear interpolation of `y` over strictly increasing `x`. Outside the table it
-returns the end values; range checks are done by the caller.
+Piecewise-linear interpolant of `y` over strictly increasing `x`, clamping to endpoint
+values outside `[first(x), last(x)]`. Bounds checking is performed by the caller.
 """
 struct LinearTable
     x::Vector{Float64}
@@ -219,14 +217,12 @@ function (t::LinearTable)(x0::Float64)
     return ya + (yb - ya) * ((x0 - xa) / (xb - xa))
 end
 
-# Sort a table by wavelength (several database tables are not in order) and average rows
-# that repeat a wavelength (e.g. where two measured ranges were spliced), so the
-# wavelengths are strictly increasing.
+# Sort rows by wavelength and average duplicate wavelengths (e.g. spliced spectral ranges)
+# so knots are strictly increasing.
 #
-# Written with concretely typed operations only: `sortslices` and `permutedims` reach
-# methods called on values of type `Any` inside Base, whose precompiled code is discarded
-# when packages that add such methods (e.g. LibGit2, loaded by Revise) are loaded, and then
-# everything that loads a material is compiled again on first use.
+# Uses concrete `Matrix{Float64}` loops rather than `sortslices`/`permutedims`, which hit
+# `Any`-dispatched Base internals susceptible to method invalidation when `LibGit2` (Revise)
+# is loaded.
 function _clean_table(raw::Matrix{Float64})
     λ = raw[:, 1]
     if !issorted(λ)

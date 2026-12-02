@@ -1,16 +1,15 @@
 name: Update database
-# Every week, check for a new release of the refractiveindex.info database. If there is one,
-# point Artifacts.toml at it, update the table of renamed pages (src/aliases.jl), run the
-# tests, and open a pull request.
-# A pull request opened with the default GITHUB_TOKEN does not start other workflows, so
-# this job runs the tests itself and writes the result into the pull request description.
+# Check weekly for new refractiveindex.info database releases. When a new release is found,
+# update Artifacts.toml, regenerate src/aliases.jl, run tests, and open a pull request.
+# Because PRs opened with GITHUB_TOKEN do not trigger other workflows, test results are
+# recorded directly in the PR description.
 on:
   schedule:
     - cron: '23 6 * * 1'  # Mondays
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Upstream release tag, e.g. v2026-05-24. Empty: the latest release.'
+        description: 'Upstream release tag (e.g. v2026-05-24), or leave blank for latest'
         required: false
         default: ''
 permissions:
@@ -92,9 +91,9 @@ jobs:
           git commit -m "Update refractiveindex.info database to $TAG"
           git push origin "$BRANCH"
           {
-            echo "Updates the included refractiveindex.info database from $CURRENT to [$TAG](https://github.com/polyanskiy/refractiveindex.info-database/releases/tag/$TAG)."
+            echo "Updates the bundled refractiveindex.info database from $CURRENT to [$TAG](https://github.com/polyanskiy/refractiveindex.info-database/releases/tag/$TAG)."
             echo
-            echo "**Tests: $OUTCOME** (run by this workflow; CI does not start on pull requests opened by GitHub Actions — push a commit or close and reopen the pull request to run it)."
+            echo "**Tests: $OUTCOME** (run by this workflow; push a commit or close/reopen the PR to trigger standard CI)."
             echo
             echo '<details><summary>Renamed pages (deps/make_aliases.jl)</summary>'
             echo
@@ -112,9 +111,9 @@ jobs:
             echo '</details>'
             echo
             echo "Before merging (see deps/README.md):"
-            echo "- [ ] Remove pages fixed upstream from \`UPSTREAM_DATA_ERRORS\` (they report an Unexpected Pass)"
-            echo "- [ ] Check the removed pages that deps/make_aliases.jl could not match (above), and update test ids for renamed pages"
-            echo "- [ ] Bump the version in Project.toml and add a NEWS.md entry"
+            echo "- [ ] Remove any entries fixed upstream from \`UPSTREAM_DATA_ERRORS\` or \`UPSTREAM_N2_DATA_ERRORS\`"
+            echo "- [ ] Review any unmatched removals in the alias log above and update renamed IDs in tests"
+            echo "- [ ] Bump version in Project.toml and add a NEWS.md entry"
           } > body.md
           gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
             --title "Update refractiveindex.info database to $TAG" --body-file body.md

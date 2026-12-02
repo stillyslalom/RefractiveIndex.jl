@@ -6,9 +6,8 @@ using Unitful
 
 midrange((λmin, λmax)) = λmin + 0.5(λmax - λmin)
 
-# Bytes allocated by f(args...) after a first call. Measured in a function specialized on
-# f and the argument types: on Julia 1.10, `@allocated` inside a testset also counts the
-# boxed result of the call.
+# Bytes allocated by `f(args...)` after warmup. Wrapped in a function specialized on `f`
+# and argument types so Julia 1.10 `@testset` result boxing is not counted.
 function allocated(f::F, args::Vararg{Any, N}) where {F, N}
     f(args...)
     return @allocated f(args...)
@@ -455,9 +454,9 @@ end
         @test all(u -> haskey(RI.PARSED_UNITS, u), units[1:6])
     end
 
-    @testset "Page ids" begin
+    @testset "Page IDs" begin
         db = RefractiveIndex.default_database()
-        # Spaces and underscores count as the same; the id is the one in the catalog
+        # Spaces and underscores match interchangeably; `m.id` stores the canonical catalog key
         key = ("organic", "C6H12_n - polymethylpentene", "Smith")
         @test key in keys(db)
         m = RefractiveMaterial("organic", "C6H12_n_-_polymethylpentene", "Smith")
@@ -888,7 +887,7 @@ end
         @test Peck() == Peck(quantity=:n) == [("main", "Ar", "Peck-0C"), ("main", "Ar", "Peck-15C")]
         @test isempty(Peck(quantity=:k)) && isempty(Peck(quantity=:nk))
         @test_throws ArgumentError search("Ar"; quantity=:eps)
-        # λ: the range of the data (0.4679–2.0587 µm for Peck), or the whole of an interval
+        # λ filter: single wavelength or full interval coverage (0.4679–2.0587 µm for Peck)
         @test Peck(λ=0.5) == Peck(λ=500u"nm") == Peck(λ=(500, "nm")) == Peck(λ=2u"eV") == Peck()
         @test Peck(λ=(0.5, 2)) == Peck(λ=(500u"nm", 2u"μm")) == Peck(λ=((500, 2000), "nm")) == Peck()
         @test Peck(λ=((2.5, 0.7), "eV")) == Peck()                # reciprocal units: any order

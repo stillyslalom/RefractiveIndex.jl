@@ -1,6 +1,5 @@
 parse_numbers(str) = parse.(Float64, split(string(str)))
 
-# A formula entry of a data file: the formula and its wavelength range in µm
 function _formula(datum)
     type = string(datum[:type])
     m = match(r"^formula (\d)$", type)
@@ -12,9 +11,8 @@ end
 
 const NO_RANGE = (NaN, NaN)
 
-# The n and k data of the DATA entries of a file, with their wavelength ranges. Each
-# quantity comes from the first entry that provides it: a file with a formula and a
-# `tabulated nk` table takes n from the formula and k from the table.
+# Extract `n` and `k` sources and their wavelength intervals from YAML `DATA` entries.
+# Each quantity uses the first entry that defines it (e.g. formula `n` + tabulated `k`).
 function _sources(data)
     n, nrange = nothing, NO_RANGE
     k, krange = nothing, NO_RANGE
@@ -40,71 +38,69 @@ function _sources(data)
     return n, nrange, k, krange
 end
 
-# One concrete type for all materials, so collections of materials (e.g. the layers of a
-# multilayer stack) are type-stable. The small Unions below are split by the compiler.
+# Non-parametric concrete type so heterogeneous `Vector{RefractiveMaterial}` collections
+# (such as multilayer thin-film stacks) compile via small-Union splitting without boxing.
 struct RefractiveMaterial
     name::String
-    id::NTuple{3, String}             # (shelf, book, page), or empty strings
+    id::NTuple{3, String}                       # (shelf, book, page), or ("", "", "")
     reference::String
-    notes::String                     # the NOTES (formerly COMMENTS) field
-    n::Union{Nothing, Formula, LinearTable}  # refractive index data, or `nothing`
-    k::Union{Nothing, LinearTable}           # extinction coefficient data, or `nothing`
-    nrange::Tuple{Float64, Float64}   # wavelength range of `n` in µm (NaN if none)
-    krange::Tuple{Float64, Float64}   # wavelength range of `k` in µm (NaN if none)
-    thermal::Union{Nothing, ThermalDispersion}  # temperature coefficients of n, or `nothing`
-    conditions::Dict{Symbol, Any}     # CONDITIONS (and legacy SPECS)
-    properties::Dict{Symbol, Any}     # PROPERTIES
-    data::Vector{Dict{Symbol, Any}}   # the raw DATA entries
+    notes::String                               # NOTES (formerly COMMENTS)
+    n::Union{Nothing, Formula, LinearTable}
+    k::Union{Nothing, LinearTable}
+    nrange::Tuple{Float64, Float64}             # valid λ range of `n` in µm (NaN if absent)
+    krange::Tuple{Float64, Float64}             # valid λ range of `k` in µm (NaN if absent)
+    thermal::Union{Nothing, ThermalDispersion}  # dn/dT parameters for `n`
+    conditions::Dict{Symbol, Any}               # CONDITIONS (merged with legacy SPECS)
+    properties::Dict{Symbol, Any}               # PROPERTIES
+    data::Vector{Dict{Symbol, Any}}             # raw YAML DATA entries
 end
 
 """
     RefractiveMaterial(shelf, book, page; database=RefractiveIndex.default_database())
 
-Load the refractive index (n) and extinction coefficient (k) data of a page of the
-[refractiveindex.info](https://refractiveindex.info/) database, identified by its shelf,
-book, and page (as in the website's URLs). By default the page comes from the copy of the
-database included with the package; pass a [`RefractiveIndex.Database`](@ref) to use
-another one. Call the material at a wavelength to get n:
+Load refractive index (`n`) and extinction coefficient (`k`) data from the
+[refractiveindex.info](https://refractiveindex.info/) database for the specified `shelf`,
+`book`, and `page`. Pass a [`RefractiveIndex.Database`](@ref) via `database` to query an
+external database directory instead of the bundled release.
 
-    m(λ)                         # λ in µm
-    m(λ_with_units)              # any Unitful.jl length
-    m(λ, "nm")                   # value and unit string
-    m(2u"eV"), m(2, "eV")        # photon energy, frequency (THz) or wavenumber (cm⁻¹)
-    m(λ; T=313.15)               # at another temperature in K (catalog glasses, see `dispersion`)
+Calling the returned `RefractiveMaterial` evaluates `n` at a given wavelength or spectral
+coordinate:
 
-A photon energy E, frequency f or wavenumber ν̃ (a Unitful quantity, or a unit string
-such as `"eV"`, `"meV"`, `"THz"`, `"Hz"`, `"cm-1"`, `"cm^-1"` or `"1/cm"`) is converted to
-the vacuum wavelength λ = hc/E = c/f = 1/ν̃. Angular frequencies are rejected: Unitful.jl
-treats `rad` as dimensionless, so ω in rad/s cannot be told apart from f in Hz; pass
-f = ω/2π instead.
+    m(λ)                         # wavelength in µm
+    m(λ_unitful)                 # any Unitful.jl length
+    m(λ, "nm")                   # numeric value + unit string
+    m(2u"eV"), m(2, "eV")        # photon energy, frequency (THz), or wavenumber (cm⁻¹)
+    m(λ; T=313.15)               # temperature-adjusted index in K (see `dispersion`)
 
-See also [`dispersion`](@ref), [`extinction`](@ref), [`permittivity`](@ref) and
+Photon energies `E`, frequencies `f`, and spectroscopic wavenumbers `ν̃` (as Unitful
+quantities or unit strings such as `"eV"`, `"meV"`, `"THz"`, `"Hz"`, `"cm-1"`, `"cm^-1"`,
+or `"1/cm"`) are converted to vacuum wavelength via `λ = hc/E = c/f = 1/ν̃`. Angular units
+(`rad/s`, `rad/m`, `Hz2π`, `rps`) throw an `ArgumentError`: because Unitful.jl treats `rad`
+as dimensionless, `ω` cannot be distinguished from `f = ω/2π` by dimension alone.
+
+See also [`dispersion`](@ref), [`extinction`](@ref), [`permittivity`](@ref), and
 [`λrange`](@ref).
 
-Ids are matched as written in the catalog (`keys(database)`). If there is no such page,
-spaces and underscores count as the same: most ids use underscores for spaces but a few
-contain spaces, e.g. `RefractiveMaterial("organic", "C6H12_n_-_polymethylpentene", "Smith")`
-loads the book `"C6H12_n - polymethylpentene"`. A page renamed in a newer release of the
-database also loads by its old id, with a deprecation warning that gives the new id
-(deprecation warnings are shown with `julia --depwarn=yes`, and in tests). `m.id` is the
-id in the catalog. An id that is not found throws a `KeyError`; similar ids, if any, are
-logged.
+Catalog IDs (`keys(database)`) are matched exact-first, falling back to treating spaces and
+underscores interchangeably (for example,
+`RefractiveMaterial("organic", "C6H12_n_-_polymethylpentene", "Smith")` resolves the book
+`"C6H12_n - polymethylpentene"`). Pages renamed in newer database releases also resolve via
+their former IDs with a deprecation warning. `m.id` stores the canonical `(shelf, book, page)`
+tuple. Unknown IDs log close matches (when available) before throwing a `KeyError`.
 
-A page may give n and k as separate entries, with different wavelength ranges (e.g. n as
-a formula and k as a table). They are combined into one material: `m.n` holds the n data
-(a `RefractiveIndex.Formula` or `RefractiveIndex.LinearTable`) and `m.k` the k data (a
-`LinearTable`), or `nothing` if the page has none. All materials have the same concrete
-type, so a `Vector{RefractiveMaterial}` (e.g. the layers of a stack) is type-stable.
+When a page provides `n` and `k` in separate `DATA` entries (such as a dispersion formula
+for `n` and a table for `k`, potentially with different wavelength intervals), both are
+merged into a single `RefractiveMaterial` with `m.n` (`Formula` or `LinearTable`) and `m.k`
+(`LinearTable`), or `nothing` when absent.
 
-Wavelengths outside the range of the data throw a `DomainError`. Pass `extrapolate=true`
-to evaluate anyway: formulas are evaluated outside their range and tables return their
-end values.
+Evaluating outside a quantity's valid wavelength range throws a `DomainError`. Pass
+`extrapolate=true` to evaluate dispersion formulas beyond their stated bounds or clamp
+tabulated data to its endpoint values.
 
 !!! warning
-    Extrapolated values are not measured data. Dispersion formulas are fits valid only in
-    their stated range, and can be far off, or fail (e.g. `sqrt` of a negative number),
-    outside it. Tables are held constant beyond their ends. Use `extrapolate=true` only when
-    you have checked that the result is acceptable for your use.
+    Dispersion formulas are empirical fits that can diverge or fail (for example, taking
+    `sqrt` of a negative value) outside their fitted interval, while tabulated data is held
+    constant past its endpoints. Verify extrapolated values before relying on them.
 
 # Examples
 ```julia-repl
@@ -148,10 +144,8 @@ function RefractiveMaterial(shelf, book, page; database::Database=default_databa
     return _load_material(path, string(key[2], " ($(metadata.name))"), key)
 end
 
-# A text field of a data file. A key that is present but empty (`NOTES:`) loads as `nothing`.
+# Empty YAML keys (`NOTES:`) parse as `nothing`; normalize to `""` / empty `Dict`
 _text(yaml, key) = string(something(get(yaml, key, nothing), ""))
-
-# A mapping block of a data file, as a Dict{Symbol, Any}. Empty if missing or empty.
 _block(yaml, key) = Dict{Symbol, Any}(something(get(yaml, key, nothing), Dict{Symbol, Any}()))
 
 function _load_material(path, name, id=("", "", ""))
@@ -161,10 +155,9 @@ function _load_material(path, name, id=("", "", ""))
         error("Failed to load $path: ", sprint(showerror, e))
     end
     reference = _text(yaml, :REFERENCES)
-    # The COMMENTS field was renamed to NOTES in the database `develop` branch (Nov 2026)
+    # Upstream `develop` renamed `COMMENTS` to `NOTES`
     notes = haskey(yaml, :NOTES) ? _text(yaml, :NOTES) : _text(yaml, :COMMENTS)
-    # Older database releases store measurement conditions under SPECS; current releases
-    # use CONDITIONS (temperature in K, pressure in Pa). Merge both, CONDITIONS winning.
+    # Merge legacy `SPECS` with `CONDITIONS` (giving precedence to `CONDITIONS`)
     conditions = merge(_block(yaml, :SPECS), _block(yaml, :CONDITIONS))
     props = _block(yaml, :PROPERTIES)
     data = Dict{Symbol, Any}[Dict{Symbol, Any}(d) for d in something(get(yaml, :DATA, nothing), [])]
@@ -180,15 +173,14 @@ end
 """
     RefractiveMaterial(url::String; database=RefractiveIndex.default_database())
 
-Extracts the shelf, book, and page from a refractiveindex.info URL and loads
-the corresponding data from the local database (does not require an active internet connection).
-The ids are matched as by `RefractiveMaterial(shelf, book, page)`.
+Extract `(shelf, book, page)` from a refractiveindex.info URL and load the corresponding
+entry from the local database (no internet connection required).
 
 !!! warning
-    The refractiveindex.info website is regularly updated and may contain materials not yet
-    available in the local copy of the database, which is updated on a roughly annual basis.
-    To use a newer copy, clone the [database repository](https://github.com/polyanskiy/refractiveindex.info-database)
-    and pass `database=RefractiveIndex.Database("path/to/database")`.
+    The refractiveindex.info website may include entries added since the bundled database
+    release (`RefractiveIndex.DB_VERSION`). To use newer upstream data, clone the
+    [database repository](https://github.com/polyanskiy/refractiveindex.info-database) and
+    pass `database=RefractiveIndex.Database("path/to/database")`.
 
 # Examples
 ```julia-repl
@@ -200,17 +192,16 @@ Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)
 """
 function RefractiveMaterial(url::String; database::Database=default_database())
     _url_path(url) == "n2" && throw(ArgumentError(
-        "$url is a page of the n2 (nonlinear refractive index) database; load it with " *
-        "NonlinearMaterial(url)."))
+        "$url is an n2 (nonlinear refractive index) URL; load it with NonlinearMaterial(url)."))
     query = _query_params(url)
     absent = filter(k -> !haskey(query, k), ["shelf", "book", "page"])
     isempty(absent) || throw(ArgumentError(
-        "Invalid refractiveindex.info URL (no $(join(absent, ", ")) parameter): $url. " *
+        "Invalid refractiveindex.info URL (missing $(join(absent, ", "))): $url. " *
         "Expected e.g. https://refractiveindex.info/?shelf=main&book=Ar&page=Peck-15C"))
     RefractiveMaterial(query["shelf"], query["book"], query["page"]; database)
 end
 
-# Fields renamed or removed in v0.6
+# Deprecated v0.5 field aliases
 function Base.getproperty(m::RefractiveMaterial, s::Symbol)
     if s === :λrange
         Base.depwarn("`m.λrange` is deprecated, use `λrange(m)` (or `λrange(m, :n)`, `λrange(m, :k)`).", :getproperty)
@@ -253,8 +244,7 @@ end
 """
     showmetadata([io::IO=stdout], rm::RefractiveMaterial)
 
-Prints the metadata for the material `rm` to `io` (the terminal by default). `Notes` is
-the `NOTES` field of the database file (called `COMMENTS` in releases up to 2026-05-24).
+Print the metadata for material `rm` to `io` (`stdout` by default).
 
 # Examples
 ```julia-repl
@@ -283,8 +273,9 @@ showmetadata(rm::RefractiveMaterial) = showmetadata(stdout, rm)
 """
     conditions(rm::RefractiveMaterial)
 
-Returns a `Dict` with the measurement conditions of the data of `rm` (the `CONDITIONS`
-block of the database file), e.g. `:temperature` in K and `:pressure` in Pa.
+Return a `Dict{Symbol, Any}` of measurement conditions for `rm` (from the YAML `CONDITIONS`
+block, merged with any legacy `SPECS` entries), such as `:temperature` (in K) and
+`:pressure` (in Pa).
 
 # Examples
 ```julia-repl
@@ -295,16 +286,13 @@ Dict{Symbol, Any} with 2 entries:
   :temperature => 273
   :pressure    => 100000
 ```
-
-Pages from older database releases may instead carry a `SPECS` block with unit strings
-such as `"15 °C"`; both are merged into the result.
 """
 conditions(rm::RefractiveMaterial) = getfield(rm, :conditions)
 
 """
     specifications(rm::RefractiveMaterial)
 
-Deprecated alias of [`conditions`](@ref), the name used by the database.
+Deprecated alias for [`conditions`](@ref).
 """
 function specifications(rm::RefractiveMaterial)
     Base.depwarn("`specifications(m)` is deprecated, use `conditions(m)`.", :specifications)
@@ -314,9 +302,9 @@ end
 """
     properties(rm::RefractiveMaterial)
 
-Returns a `Dict` with the material properties listed for the page of `rm` (the `PROPERTIES`
-block of the database file), or an empty `Dict` if there are none. Catalog glasses list
-e.g. `:nd`, `:Vd`, `:glass_code`, `:density` and `:thermal_dispersion` coefficients.
+Return a `Dict{Symbol, Any}` of material properties from the YAML `PROPERTIES` block (or an
+empty `Dict` if absent), such as `:nd`, `:Vd`, `:glass_code`, `:density`, and
+`:thermal_dispersion` for optical catalog glasses.
 
 # Examples
 ```julia-repl
@@ -333,16 +321,15 @@ properties(rm::RefractiveMaterial) = rm.properties
 """
     λrange(m::RefractiveMaterial, quantity=:nk)
 
-The wavelength range `(λmin, λmax)` in µm of the data of `m`:
+Return the valid wavelength interval `(λmin, λmax)` in µm for `m`:
 
-- `:n`: the refractive index data, where [`dispersion`](@ref) is valid.
-- `:k`: the extinction coefficient data, where [`extinction`](@ref) is valid.
-- `:nk` (default): where all the data of `m` is valid, i.e. the overlap of the n and k
-  ranges, or the range of whichever one `m` has. For a material with n data, this is where
-  [`permittivity`](@ref) is valid.
+- `:n`: refractive index range (valid domain of [`dispersion`](@ref)).
+- `:k`: extinction coefficient range (valid domain of [`extinction`](@ref)).
+- `:nk` (default): overlapping range across all quantities present on `m` (valid domain of
+  [`permittivity`](@ref) when `n` is present).
 
-Throws an `ArgumentError` if `m` has no data for `quantity`, or if its n and k ranges do
-not overlap (for `:nk`).
+Throws an `ArgumentError` if `m` lacks data for `quantity`, or if `quantity == :nk` and the
+`n` and `k` ranges are disjoint.
 
 # Examples
 ```julia-repl
@@ -364,59 +351,53 @@ function λrange(m::RefractiveMaterial, quantity::Symbol=:nk)
         (hasn && hask) || return hasn ? m.nrange : m.krange
         lo, hi = max(m.nrange[1], m.krange[1]), min(m.nrange[2], m.krange[2])
         lo <= hi || throw(ArgumentError(
-            "The n data ($(m.nrange[1])–$(m.nrange[2]) µm) and k data ($(m.krange[1])–$(m.krange[2]) µm) " *
-            "of $(m.name) do not overlap. Use λrange(m, :n) or λrange(m, :k)."))
+            "Disjoint n ($(m.nrange[1])–$(m.nrange[2]) µm) and k ($(m.krange[1])–$(m.krange[2]) µm) " *
+            "wavelength ranges for $(m.name); query λrange(m, :n) or λrange(m, :k) separately."))
         return (lo, hi)
     end
-    throw(ArgumentError("quantity must be :n, :k or :nk, got $(repr(quantity))"))
+    throw(ArgumentError("quantity must be :n, :k, or :nk, got $(repr(quantity))"))
 end
 
 @noinline _throw_no_data(m, what) = throw(ArgumentError("$(m.name) has no $what data"))
 
-# Within the range, allowing for rounding at the ends (e.g. from unit conversion)
+# Allow floating-point rounding tolerance at range endpoints (e.g. after unit conversion)
 @inline _inrange(λ, (lo, hi)) = (lo <= λ <= hi) || isapprox(λ, lo) || isapprox(λ, hi)
 
 @noinline _throw_range(m, λ, (lo, hi), what) = throw(DomainError(λ,
     "λ = $λ µm is outside the $what data range $(lo)–$(hi) µm of $(m.name). " *
-    "Pass `extrapolate=true` to evaluate outside the range (see the documentation of " *
-    "`RefractiveMaterial` for caveats)."))
+    "Pass `extrapolate=true` to evaluate outside this range (see `RefractiveMaterial` docs)."))
 
 ## Evaluation
 
 """
     dispersion(m::RefractiveMaterial, λ; extrapolate=false, T=nothing)
 
-Returns the refractive index of the material `m` at the wavelength `λ` (in µm, or a Unitful
-length). Same as `m(λ)`. Throws an `ArgumentError` if `m` has no refractive index data and
-a `DomainError` if `λ` is outside its range, unless `extrapolate=true` (see
-[`RefractiveMaterial`](@ref) for the caveats).
+Return the refractive index `n` of material `m` at wavelength `λ` (equivalent to `m(λ)`).
+Throws an `ArgumentError` if `m` has no refractive index data, and a `DomainError` if `λ`
+falls outside `λrange(m, :n)` unless `extrapolate=true` (see [`RefractiveMaterial`](@ref)).
 
-`λ` may also be a value and a unit string (`dispersion(m, 532, "nm")`), or a photon energy,
-frequency or wavenumber, as a Unitful quantity or with a unit string
-(`dispersion(m, 2u"eV")`, `dispersion(m, 500, "THz")`, `dispersion(m, 20000, "cm-1")`),
-converted to the vacuum wavelength. The same holds for [`extinction`](@ref) and
-[`permittivity`](@ref).
+`λ` may be given in µm (`Real`), as a Unitful length/energy/frequency/wavenumber
+(`dispersion(m, 532u"nm")`, `dispersion(m, 2u"eV")`), or with a unit string
+(`dispersion(m, 532, "nm")`, `dispersion(m, 500, "THz")`, `dispersion(m, 20000, "cm-1")`).
+[`extinction`](@ref) and [`permittivity`](@ref) accept the same spectral inputs.
 
-# Temperature
+# Temperature dependence
 
-By default the index is that of the data, at the temperature `conditions(m)[:temperature]`
-(K). Catalog glasses (shelf `specs`: SCHOTT, OHARA, CDGM, HOYA, HIKARI, SUMITA) give
-temperature coefficients (`m.thermal`, from the `thermal_dispersion` property), and
-`T` evaluates the index at another temperature: `T` in kelvin, or a Unitful temperature such
-as `40u"°C"`. The change is computed with the SCHOTT model (Technical Information TIE-19),
-whose constants the catalogs list for each glass:
+When `T=nothing` (default), `dispersion` returns the catalog index at its reference
+temperature `conditions(m)[:temperature]` (in K). For catalog glasses with SCHOTT thermal
+dispersion coefficients (`m.thermal`, parsed from `properties(m)[:thermal_dispersion]`),
+passing `T` (in K or any Unitful temperature such as `40u"°C"`) evaluates the
+temperature-shifted index via the SCHOTT TIE-19 model:
 
-- The result is the index **relative to air** at temperature `T` and normal pressure
-  (101 325 Pa), like the catalog value at the reference temperature: the change of the
-  absolute index is applied and the result is divided by the index of air at `T` (TIE-19
-  eqs. 3–9). Its temperature coefficient is the `Δn_rel/ΔT` of the glass data sheets.
-- `T = conditions(m)[:temperature]` returns the data value exactly.
-- The model is stated valid from -100 °C to +140 °C, and from 0.365 to 1.014 µm.
-  Temperatures outside -100 °C to +140 °C, and wavelengths at or below the resonance
-  wavelength λ_TK of the model, throw a `DomainError` unless `extrapolate=true`; the
-  wavelength is otherwise checked against the range of the n data, as without `T`.
+- Returns the refractive index **relative to ambient air** at temperature `T` and standard
+  pressure (101.325 kPa), matching glass catalog conventions (`Δn_rel/ΔT` in data sheets;
+  TIE-19 eqs. 3–9).
+- Evaluating at `T = conditions(m)[:temperature]` reproduces `m(λ)` identically.
+- Throws a `DomainError` when `T` falls outside the TIE-19 validity range (-100 °C to
+  +140 °C) or when `λ ≤ |λ_TK|` (the thermal pole wavelength), unless `extrapolate=true`.
 
-Throws an `ArgumentError` if `T` is given and `m` has no temperature coefficients.
+Throws an `ArgumentError` if `T` is specified for a material without `formula A` thermal
+dispersion coefficients.
 
 # Examples
 ```julia-repl
@@ -450,10 +431,10 @@ end
 """
     extinction(m::RefractiveMaterial, λ; extrapolate=false)
 
-Returns the extinction coefficient of the material `m` at the wavelength `λ` (in µm, or a
-Unitful length). Throws an `ArgumentError` if `m` has no extinction data and a
-`DomainError` if `λ` is outside its range, unless `extrapolate=true` (see
-[`RefractiveMaterial`](@ref) for the caveats).
+Return the extinction coefficient `k` of material `m` at wavelength `λ` (in µm, as a Unitful
+spectral quantity, or with a unit string). Throws an `ArgumentError` if `m` has no
+extinction data, and a `DomainError` if `λ` falls outside `λrange(m, :k)` unless
+`extrapolate=true`.
 """
 function extinction(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false)
     k = m.k
@@ -466,21 +447,19 @@ end
 """
     permittivity(m::RefractiveMaterial, λ; convention=:physics, extrapolate=false, T=nothing)
 
-Returns the complex relative permittivity ε = (n ± ik)² of the material `m` at the
-wavelength `λ` (in µm, or a Unitful length). If `m` has no extinction data, k = 0.
+Return the complex relative permittivity `ε = (n ± ik)²` of material `m` at wavelength `λ`
+(taking `k = 0` when `m` has no extinction data).
 
-The sign of the imaginary part depends on the time convention of the fields:
+The sign of the imaginary part follows the chosen harmonic time dependence:
 
-- `convention=:physics` (default): fields ∝ exp(-iωt), ε = (n + ik)², Im(ε) ≥ 0 for
-  absorbing media.
-- `convention=:engineering`: fields ∝ exp(+jωt), ε = (n - jk)², Im(ε) ≤ 0 for absorbing
-  media.
+- `convention=:physics` (default): `exp(-iωt)` fields, `ε = (n + ik)²` (`Im(ε) ≥ 0` for
+  lossy media).
+- `convention=:engineering`: `exp(+jωt)` fields, `ε = (n - jk)²` (`Im(ε) ≤ 0` for lossy
+  media).
 
-Throws a `DomainError` if `λ` is outside the range of the n or k data, unless
-`extrapolate=true` (see [`RefractiveMaterial`](@ref) for the caveats).
-
-`T` evaluates n at another temperature, as in [`dispersion`](@ref); k has no temperature
-model and is the value of the data.
+Throws a `DomainError` if `λ` falls outside the valid range of `n` or `k` unless
+`extrapolate=true`. Passing `T` adjusts `n` for temperature as in [`dispersion`](@ref),
+leaving `k` at its tabulated value.
 
 # Examples
 ```julia-repl
@@ -503,6 +482,6 @@ function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physi
     return ñ * ñ
 end
 
-# Methods for wavelengths with units (Unitful quantities, unit strings) are in units.jl
+# Unitful and unit-string methods are defined in units.jl
 (m::RefractiveMaterial)(λ; kw...) = dispersion(m, λ; kw...)
 (m::RefractiveMaterial)(λ, unit::AbstractString; kw...) = dispersion(m, λ, unit; kw...)

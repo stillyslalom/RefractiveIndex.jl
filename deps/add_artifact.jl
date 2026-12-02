@@ -1,11 +1,10 @@
-# Point Artifacts.toml at a release of the refractiveindex.info database.
+# Update Artifacts.toml to point at a refractiveindex.info-database release tag:
 #
 #   julia --project=deps -e 'using Pkg; Pkg.instantiate()'
 #   julia --project=deps deps/add_artifact.jl v2026-05-24
 #
-# The argument is an upstream release tag (https://github.com/polyanskiy/refractiveindex.info-database/releases).
-# RefractiveIndex.DB_VERSION is derived from the artifact's folder name, so nothing in src/
-# needs to change. See deps/README.md for the rest of the update procedure.
+# `RefractiveIndex.DB_VERSION` is read directly from the extracted artifact directory,
+# so no changes in `src/` are required. See `deps/README.md` for the full update checklist.
 using ArtifactUtils, Artifacts
 
 tag = only(ARGS)

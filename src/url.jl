@@ -1,5 +1,4 @@
-# Decode a URL query component: `+` is a space, `%XX` is a byte. Catalog ids contain
-# spaces (e.g. "C6H12_n - polymethylpentene") but no `+`.
+# Decode URL query components (`+` as space and `%XX` percent-encoding)
 function _unescape_url(s::AbstractString)
     bytes = codeunits(replace(s, '+' => ' '))
     out = UInt8[]
@@ -20,7 +19,7 @@ function _unescape_url(s::AbstractString)
     return String(out)
 end
 
-# The query parameters of a URL as a Dict, decoded. The first occurrence of a key wins.
+# Parse URL query parameters into a Dict, retaining the first value for duplicate keys
 function _query_params(url::AbstractString)
     parts = split(url, '?'; limit=2)
     params = Dict{String, String}()
@@ -33,8 +32,7 @@ function _query_params(url::AbstractString)
     return params
 end
 
-# The path of a URL without its leading and trailing slashes: "n2" for
-# https://refractiveindex.info/n2?shelf=..., "" for https://refractiveindex.info/?shelf=...
+# Extract URL path stripped of leading/trailing slashes (e.g. "n2" or "")
 function _url_path(url::AbstractString)
     s = first(split(url, ['?', '#']; limit=2))
     s = replace(s, r"^[A-Za-z][A-Za-z0-9+.-]*://" => "")

@@ -26,7 +26,7 @@ julia> MgLiTaO3(450u"nm") # auto-conversion from generic Unitful.jl length units
 julia> MgLiTaO3(450e-9, "m") # strings can be used to specify units (parsing is cached)
 2.2373000025056826
 
-julia> MgLiTaO3(2.5u"eV"), MgLiTaO3(20000, "cm-1") # photon energy, frequency or wavenumber
+julia> MgLiTaO3(2.5u"eV"), MgLiTaO3(20000, "cm-1") # photon energy, frequency, or wavenumber
 (2.2122670410362435, 2.210467372618741)
 
 julia> Ar = RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=Ar&page=Peck-15C")
@@ -38,7 +38,7 @@ julia> Ar(532, "nm")
 1.0002679711455778
 ```
 
-Pages with both refractive index (n) and extinction coefficient (k) data load as a single material, even when n and k come from separate entries with different wavelength ranges:
+Database entries with both refractive index (`n`) and extinction coefficient (`k`) data are combined into a single `RefractiveMaterial`, even when `n` and `k` come from separate tables or formulas with different wavelength ranges:
 ```julia
 julia> SiO = RefractiveMaterial("main", "SiO", "Hass")
 SiO (Hass and Salzberg 1954: n,k 0.24–14.0 µm)
@@ -57,20 +57,20 @@ julia> λrange(F1, :n), λrange(F1, :k), λrange(F1) # n range, k range, overlap
 ((0.4, 0.7), (0.33, 0.7), (0.4, 0.7))
 ```
 
-Wavelengths outside the range of the data throw a `DomainError`. `extrapolate=true` evaluates them anyway (formulas outside their stated range; tables held at their end values). Extrapolated values are not measured data and can be far off; check them before relying on them.
+Evaluating a material outside its valid wavelength range throws a `DomainError`. Pass `extrapolate=true` to extrapolate dispersion formulas or clamp tabulated data to its endpoints.
 
-Catalog glasses (SCHOTT, OHARA, CDGM, HOYA, HIKARI, SUMITA) can be evaluated at other temperatures from their dn/dT constants, with `T` in kelvin or a Unitful temperature. The result is relative to air, like the catalog data (SCHOTT TIE-19 model, valid from -100 °C to +140 °C):
+Catalog glasses with thermal dispersion coefficients (SCHOTT, OHARA, CDGM, HOYA, HIKARI, and SUMITA) can be evaluated at arbitrary temperatures via the `T` keyword (in K or any Unitful temperature). Following the SCHOTT TIE-19 model (valid from -100 °C to +140 °C), the returned index is relative to air at temperature `T`:
 ```julia
 julia> NBK7 = RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7");
 
-julia> conditions(NBK7)[:temperature] # K, temperature of the data
+julia> conditions(NBK7)[:temperature] # reference temperature (K)
 293
 
 julia> NBK7(0.58756), NBK7(0.58756; T=333.15), NBK7(0.58756; T=60u"°C")
 (1.5168001097398938, 1.5169156887390853, 1.5169156887390853)
 ```
 
-To find pages without knowing their ids, `RefractiveIndex.search` matches words against the ids and names of the n,k catalog and the other names of each material (e.g. "sapphire" for Al₂O₃), and can keep only the pages with n or k data (`quantity=:n`, `:k`, `:nk`) covering a wavelength or an interval (`λ`, in µm, with Unitful units, or as `(value, "unit")`):
+Use `RefractiveIndex.search` to query the catalog by material name, formula, author, or common alias (e.g. `"sapphire"` for Al₂O₃). Results can be filtered by available data (`quantity=:n`, `:k`, or `:nk`) and required wavelength or interval (`λ`):
 ```julia
 julia> matches = RefractiveIndex.search("sapphire"; quantity=:nk, λ=10)
 6 matches:
@@ -92,7 +92,7 @@ julia> RefractiveIndex.search("argon"; λ=(1550, "nm"))
 2  main/Ar/Peck-15C  Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C [Gas] (Ar (Argon))
 ```
 
-The [n₂ database](https://refractiveindex.info/n2) of nonlinear refractive indices (n = n₀ + n₂I) is loaded with `NonlinearMaterial`, by shelf, book and page or by its URL. Calling it gives n₂ in m²/W, interpolated between the tabulated wavelengths; most pages give a single wavelength. `conditions` gives the measurement method and pulse duration (s):
+Nonlinear refractive index data (`n = n₀ + n₂I`) from the [n₂ database](https://refractiveindex.info/n2) can be loaded with `NonlinearMaterial` by `(shelf, book, page)` or URL. Calling a `NonlinearMaterial` returns `n₂` in m²/W, linearly interpolated across tabulated wavelengths when multiple points are available. Measurement details such as the technique and pulse duration (in seconds) are stored in `conditions`:
 ```julia
 julia> SiO2 = NonlinearMaterial("main", "SiO2", "Milam")
 SiO2 (Milam 1998)
@@ -106,14 +106,14 @@ Dict{Symbol, Any} with 2 entries:
   :n2_method      => "TWM"
   :pulse_duration => 3.0e-9
 ```
-`keys(RefractiveIndex.default_database().n2)` lists the n₂ pages.
+All available n₂ entries are listed in `keys(RefractiveIndex.default_database().n2)`.
 
 ### How to cite
-If you use this package in published work, please cite the database paper and this package (see [CITATION.cff](CITATION.cff), or "Cite this repository" on GitHub), and state the database release (`RefractiveIndex.DB_VERSION`):
+If you use RefractiveIndex.jl in published work, please cite both this package (see [CITATION.cff](CITATION.cff)) and the refractiveindex.info database paper, and note the database version (`RefractiveIndex.DB_VERSION`):
 
 > M. N. Polyanskiy, *Refractiveindex.info database of optical constants*, Scientific Data **11**, 94 (2024). https://doi.org/10.1038/s41597-023-02898-2
 
-The original publications of the data are listed in the `reference` of each material.
+Primary literature citations for individual datasets are available in each material's `reference` field.
 
 ### Related projects
 Database repository: https://github.com/polyanskiy/refractiveindex.info-database

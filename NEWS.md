@@ -4,148 +4,101 @@
 
 ### Breaking changes
 
-- **One material per page** ([#15](https://github.com/stillyslalom/RefractiveIndex.jl/issues/15)).
-  `RefractiveMaterial(shelf, book, page)` always returns a single `RefractiveMaterial`.
-  Pages with n and k in separate entries (e.g. n as a formula and k as a table) used to
-  return a `Vector` with one material per entry; their n and k data are now combined.
-  `m.n` and `m.k` hold the refractive index and extinction coefficient data (or `nothing`),
-  each with its own wavelength range. When a page has more than one source for a quantity,
-  the first one is used (e.g. `organic/polyvinylpyrrolidone/Konig` takes n from its formula
-  and k from its n,k table).
+- **Single `RefractiveMaterial` per page** ([#15](https://github.com/stillyslalom/RefractiveIndex.jl/issues/15)):
+  `RefractiveMaterial(shelf, book, page)` now always returns a single `RefractiveMaterial`
+  instead of a `Vector` when a page contains multiple `DATA` blocks. Refractive index and
+  extinction data are stored separately in `m.n` and `m.k` (or `nothing` if absent), each
+  with its own wavelength range. When a page defines multiple sources for the same quantity,
+  the first entry is used (for example, `organic/polyvinylpyrrolidone/Konig` takes `n` from
+  its dispersion formula and `k` from its tabulated data).
 
-  Migration: replace `m[1]`/`m[2]` with `m`, and `extinction(m[2], λ)` with `extinction(m, λ)`.
-- **Wavelength range checks** ([#16](https://github.com/stillyslalom/RefractiveIndex.jl/issues/16)).
-  Dispersion formulas used to be evaluated at any wavelength, while tables threw an error
-  outside their range. Both now throw a `DomainError` outside the range of the data. Pass
-  `extrapolate=true` to `m(λ)`, `dispersion`, `extinction` or `permittivity` to evaluate
-  anyway: formulas are evaluated outside their stated range and tables return their end
-  values. Extrapolated values are not measured data; see the docstring of
-  `RefractiveMaterial`.
-- **One concrete material type.** `RefractiveMaterial` no longer has type parameters, and
-  the per-formula types (`Sellmeier`, `Polynomial`, ...) and `TabulatedN`/`TabulatedK`
-  are replaced by `RefractiveIndex.Formula` (with `f.kind` the formula number 1–9) and
-  `RefractiveIndex.LinearTable`. A `Vector{RefractiveMaterial}`, e.g. the layers of a
-  multilayer stack, is now concrete: evaluating a 6-layer stack of mixed materials went
-  from 212 ns with 17 allocations to 34 ns with none.
-- **Julia 1.10 or newer** is required (was 1.6, which CI no longer tested).
-- `m.λrange` and `m.dispersion` still work but are deprecated: use `λrange(m)` and
-  `m.n`/`m.k`.
-- Names now follow the database: `conditions(m)` replaces `specifications(m)` and the
-  `notes` field replaces `comment` (the `CONDITIONS` and `NOTES` fields of the data files).
-  `showmetadata` prints them as "Conditions" and "Notes". The old names still work but
-  are deprecated.
-- `show(io, m)` prints the call that loads the material, e.g.
-  `RefractiveMaterial("main", "Ar", "Peck-15C")`. The REPL display lists the n and k data
-  with their ranges.
+  *Migration:* Replace `m[1]`/`m[2]` indexing with `m`, and `extinction(m[2], λ)` with
+  `extinction(m, λ)`.
+- **Wavelength bounds checking** ([#16](https://github.com/stillyslalom/RefractiveIndex.jl/issues/16)):
+  Evaluating dispersion formulas outside their stated wavelength range now throws a
+  `DomainError`, matching tabulated data. Pass `extrapolate=true` to `m(λ)`, `dispersion`,
+  `extinction`, or `permittivity` to extrapolate formulas or clamp tabulated data to its
+  endpoints.
+- **Concrete `RefractiveMaterial` type**: `RefractiveMaterial` is no longer parameterized by
+  formula type. Per-formula structs (`Sellmeier`, `Polynomial`, etc.) and
+  `TabulatedN`/`TabulatedK` are replaced by `RefractiveIndex.Formula` (`f.kind` in `1:9`)
+  and `RefractiveIndex.LinearTable`. Heterogeneous collections like
+  `Vector{RefractiveMaterial}` are now concrete and type-stable, reducing evaluation of a
+  mixed 6-layer stack from 212 ns (17 allocations) to 34 ns (0 allocations).
+- **Minimum Julia version**: Julia 1.10 or newer is now required (up from 1.6).
+- **Deprecations**:
+  - `m.λrange` and `m.dispersion` are deprecated in favor of `λrange(m)` and `m.n`/`m.k`.
+  - Following upstream database naming changes, `conditions(m)` replaces `specifications(m)`
+    and `m.notes` replaces `m.comment` (corresponding to `CONDITIONS` and `NOTES` in the
+    YAML schema). `showmetadata` now labels these fields `"Conditions"` and `"Notes"`.
+- **Display format**: `show(io, m)` prints a reconstructible call such as
+  `RefractiveMaterial("main", "Ar", "Peck-15C")`, while multi-line REPL display summarizes
+  available `n` and `k` sources and wavelength ranges.
 
 ### New features
 
-- **Other copies of the database.** `RefractiveIndex.Database(path)` loads the `database/`
-  folder of any copy of the database, e.g. a clone of the upstream repository for data
-  newer than the included release. Pass it as `RefractiveMaterial(...; database=db)` (also
-  for URLs). `RefractiveIndex.default_database()` is the included copy, and
-  `keys(db)` lists its pages.
+- **Nonlinear refractive index (`n₂`)**: `NonlinearMaterial(shelf, book, page)` and
+  `NonlinearMaterial(url)` load entries from the [n₂ catalog](https://refractiveindex.info/n2)
+  (`catalog-n2.yml`). Calling `m(λ)` returns `n₂` in m²/W via linear interpolation, with the
+  same unit support, bounds checking, and `extrapolate` keyword as `RefractiveMaterial`.
+  Available entries are listed in `keys(db.n2)`.
+- **Catalog search**: `RefractiveIndex.search(query; shelf, book, quantity, λ, database)`
+  searches the `n,k` catalog across IDs, book/page titles, section dividers, and `about.yml`
+  material aliases (so `"sapphire"` matches `main/Al2O3`). Results can be filtered by
+  available data (`quantity=:n`, `:k`, or `:nk`) and wavelength or interval coverage (`λ`),
+  returning a `Vector{RefractiveIndex.PageMatch}` loadable via `RefractiveMaterial(match)`.
+- **Temperature-dependent dispersion**: `m(λ; T)`, `dispersion(m, λ; T)`, and
+  `permittivity(m, λ; T)` evaluate `n` at temperature `T` (in K or any Unitful temperature)
+  for catalog glasses with SCHOTT `formula A` thermal dispersion constants (`m.thermal`).
+  Following SCHOTT TIE-19, the returned index is relative to air at temperature `T` and
+  standard pressure (101.325 kPa), checking that `T` lies within -100 °C to +140 °C unless
+  `extrapolate=true`.
+- **Spectral unit conversions**: `m(x)`, `dispersion`, `extinction`, and `permittivity`
+  accept photon energy, frequency, and spectroscopic wavenumber inputs as Unitful quantities
+  (`2u"eV"`, `500u"THz"`, `16000u"cm^-1"`) or unit strings (`"eV"`, `"meV"`, `"THz"`,
+  `"GHz"`, `"PHz"`, `"Hz"`, `"cm-1"`, `"cm^-1"`, `"1/cm"`), converting to vacuum wavelength
+  with zero allocations. Angular units (`rad/s`, `rad/m`, `Hz2π`, `rps`) throw an
+  `ArgumentError` to prevent `2π` ambiguities.
+- **Permittivity and wavelength ranges**:
+  - `permittivity(m, λ; convention=:physics)` returns `(n + ik)²`, or `(n - jk)²` with
+    `convention=:engineering` (using `k = 0` when extinction data is absent).
+  - `λrange(m, quantity=:nk)` returns `(λmin, λmax)` in µm for `:n`, `:k`, or their overlap
+    `:nk`.
+  - `dispersion`, `extinction`, and `permittivity` accept `Real`, Unitful, and
+    `(value, "unit")` inputs consistently with `m(λ)`.
+  - `showmetadata(io, m)` accepts an explicit `IO` stream.
+- **External database directories**: `RefractiveIndex.Database(path)` indexes any local
+  `database/` directory (such as a clone of the upstream repository) for use via
+  `database=db`. `RefractiveIndex.default_database()` returns the bundled database.
+- **Flexible page lookup and aliases**: Lookup treats spaces and underscores interchangeably
+  when no exact ID matches (e.g. `"C6H12_n_-_polymethylpentene"` resolves
+  `"C6H12_n - polymethylpentene"`), logs close matches before throwing a `KeyError`, and
+  resolves upstream page renames recorded in `RefractiveIndex.PAGE_ALIASES` with a
+  deprecation warning.
 
-- **Spaces and underscores in ids.** `RefractiveMaterial(shelf, book, page)` and URLs
-  count a space and an underscore as the same when no id matches exactly: most ids use
-  underscores for spaces, but a few contain spaces, and
-  `RefractiveMaterial("organic", "C6H12_n_-_polymethylpentene", "Smith")` now finds the
-  book `"C6H12_n - polymethylpentene"`. `m.id` is the id in the catalog. An id that is
-  not found still throws a `KeyError`; similar ids (other case, a typo, another shelf,
-  another `-suffix` of the same page) are logged first.
-- **Renamed pages.** Old ids of pages that the database renamed load the current page,
-  with a deprecation warning that names the new id. The table
-  (`RefractiveIndex.PAGE_ALIASES`, generated by `deps/make_aliases.jl`, which matches
-  pages by their data and references) is empty for the included 2026-05-24 release; it
-  will be filled when the included database moves on (the upstream `develop` branch
-  renames 83 pages, e.g. `main/BeAl2O4/Walling-α` to `Walling-a`). It applies to any
-  copy of the database that has the new id and not the old one.
+### Performance and internals
 
-- **Nonlinear refractive index (n₂).** `NonlinearMaterial(shelf, book, page)` (or an n₂
-  URL, `https://refractiveindex.info/n2?shelf=...&book=...&page=...`) loads a page of the
-  database's n₂ catalog (`catalog-n2.yml`, 239 pages in the included release). Calling it
-  gives n₂ in m²/W at a wavelength (µm, Unitful, unit string, or photon energy, frequency
-  or wavenumber as for `RefractiveMaterial`), interpolated linearly between the tabulated
-  wavelengths, with the same range check and `extrapolate=true` (end values). Most pages
-  give n₂ at a single wavelength. `λrange`, `conditions` (method, pulse duration in s,
-  ...) and `showmetadata` work as for `RefractiveMaterial`. A `Database` reads
-  `catalog-n2.yml` too (empty for a copy without it), and `keys(db.n2)` lists its pages.
-  An n,k id given to `NonlinearMaterial`, or an n₂ id to `RefractiveMaterial`, logs which
-  one to use before the `KeyError`.
-
-- `permittivity(m, λ; convention=:physics)`: the complex relative permittivity (n + ik)²,
-  or (n - jk)² with `convention=:engineering`. Uses k = 0 for materials without k data.
-- `λrange(m, quantity=:nk)`: the wavelength range of the n data (`:n`), the k data (`:k`),
-  or where both apply (`:nk`).
-- `dispersion`, `extinction` and `permittivity` accept any `Real` wavelength in µm, a
-  Unitful length, or a value and a unit string, like calling the material.
-- `showmetadata(io, m)` prints to any `IO`.
-- **Spectral units.** `m(x)`, `dispersion`, `extinction` and `permittivity` accept a photon
-  energy, frequency or wavenumber instead of a wavelength, converted to the vacuum
-  wavelength λ = hc/E = c/f = 1/ν̃ with the exact SI values of h and c: Unitful quantities
-  (`m(2u"eV")`, `m(500u"THz")`, `m(16000u"cm^-1")`, any unit of energy, frequency or
-  inverse length) or unit strings (`m(2, "eV")`, `"meV"`, `"THz"`, `"GHz"`, `"PHz"`,
-  `"Hz"`, `"cm-1"`, `"cm^-1"`, `"1/cm"`, or anything Unitful parses to such a unit). As
-  for lengths, this is allocation-free. Angular frequencies and wavenumbers (`rad/s`,
-  `rad/m`, `Hz2π`, `rps`, ...) throw an `ArgumentError`: Unitful treats `rad` as
-  dimensionless, so ω would be taken as f and give a wavelength off by 2π. Quantities of
-  any other dimension (e.g. `m(2, "kg")`) also throw an `ArgumentError`, instead of a
-  Unitful `DimensionError`.
-- **Temperature dependence of catalog glasses.** `m(λ; T)`, `dispersion(m, λ; T)` and
-  `permittivity(m, λ; T)` evaluate n at the temperature `T` (in K, or a Unitful temperature
-  such as `60u"°C"`) for the 1349 glass pages (SCHOTT, OHARA, CDGM, HOYA, HIKARI, SUMITA)
-  whose `thermal_dispersion` property gives the SCHOTT dn/dT constants (`formula A`: D0,
-  D1, D2, E0, E1, λ_TK; reference temperature `conditions(m)[:temperature]`). The result
-  is relative to air at `T` and normal pressure, like the catalog data, following SCHOTT
-  TIE-19; it reproduces the Δn_rel/ΔT and Δn_abs/ΔT tables of the N-BK7 data sheet to
-  their rounding. `T` outside -100 °C to +140 °C, the stated range of the model, throws a
-  `DomainError` unless `extrapolate=true`; materials without these constants throw an
-  `ArgumentError`. The constants are parsed when the page is loaded (`m.thermal`, a
-  `RefractiveIndex.ThermalDispersion`); evaluation is allocation-free, and `T=nothing`
-  (the default) is unchanged. k has no temperature model.
-- **Finding pages.** `RefractiveIndex.search(query; shelf, book, quantity, λ, database)`
-  finds pages of the n,k catalog (not yet the n₂ catalog) without their exact ids, like
-  `search` of the Python package toftul/refractiveindex 1.3. Each word of `query` must appear (ignoring case, with spaces
-  and underscores counted as the same) in the book or page id, the book or page name, the
-  heading above the page in its book, or the other names of its material from the
-  database's `about.yml` files (so `"sapphire"` finds `main/Al2O3`, `"fused silica"` finds
-  `glass/fused_silica` first, then `main/SiO2`). Matches are ranked: book id, then a whole
-  word of the book name or of these names, then part of the book id, then elsewhere.
-  `shelf`/`book` restrict the search (unknown ids throw an `ArgumentError` naming similar
-  ones); `quantity=:n`, `:k` or `:nk` keeps pages with n, k, or both; `λ` keeps pages whose
-  data covers a wavelength or the whole of an interval, in µm, Unitful units or
-  `(value, "unit")`. The result is a `Vector{RefractiveIndex.PageMatch}` that prints one
-  line per page; `RefractiveMaterial(match)` loads one. The `quantity` and `λ` filters load
-  the candidate pages (about 3 s for all of them, once per session); pages that fail to
-  load are skipped with a warning. `search` is not exported (it is `public` on Julia 1.11+).
-
-### Performance
-
-- Dispersion formulas are compiled when loaded into a polynomial in λ² (or λ) and 1/λ²,
-  evaluated with Horner's rule, plus resonance terms. Polynomial-type formulas (3, 4, 5;
-  most glass catalogs) are about 3–4× faster (21.6 → 5.3 ns for a typical 6-term
-  glass), and agree with direct evaluation to within a few ulp. Sellmeier-type formulas
-  take about 5–6 ns, up from 3 ns, in exchange for the single concrete type.
-
-### Other changes
-
-- Unit strings (`m(λ, "inch")`) are safe to use from several threads: uncommon units are
-  parsed once under a lock. `"Å"` and `"pm"` are recognized without parsing.
-
-- The location of the included database is looked up when the package is loaded instead
-  of when it is precompiled, so a moved depot or a system image (PackageCompiler) still
-  finds it.
-- Dependencies: BasicInterpolators.jl, Scratch.jl, Serialization and Pkg are no longer
-  needed (tables use a built-in linear interpolation; the catalog index is part of the
-  precompiled package; artifacts come from the lighter Artifacts stdlib). `using
-  RefractiveIndex` takes about 0.3 s instead of 0.47 s.
+- **Horner-compiled dispersion formulas**: Formulas 1–6 and 8 are compiled at load time into
+  polynomials in `λ²` (or `λ`) and `1/λ²` plus rational pole terms. Polynomial-type formulas
+  (3, 4, and 5, used by most glass catalogs) evaluate 3–4× faster (21.6 ns → 5.3 ns for a
+  typical 6-term glass); Sellmeier-type formulas take ~5–6 ns (up from ~3 ns) in exchange
+  for a single concrete `RefractiveMaterial` type.
+- **Thread-safe unit string caching**: Uncached unit strings parsed via Unitful are now
+  protected by a lock, and `"Å"` and `"pm"` are handled directly in the fast-path lookup
+  table.
+- **Relocatable artifact lookup**: The bundled database path is resolved in `__init__()`
+  rather than at precompile time, supporting relocated depots and PackageCompiler sysimages.
+- **Reduced dependencies**: Dropped BasicInterpolators.jl, Scratch.jl, Serialization, and
+  Pkg in favor of built-in linear interpolation, precompiled catalog dicts, and the
+  `Artifacts` stdlib, reducing `using RefractiveIndex` load time from ~0.47 s to ~0.30 s.
 
 ## v0.5.2
 
-- New `properties(m)` for the `PROPERTIES` block (nd, Vd, glass code, density,
-  thermal dispersion coefficients, ...).
-- Reads the `NOTES` field (renamed from `COMMENTS` in the database `develop` branch).
-- Fixed `NaN` from tables with a single wavelength or with repeated wavelengths.
-- Formula data with too few coefficients throws an `ArgumentError` when loaded.
-- Malformed URLs and missing or unreadable data files throw clear errors.
-- HTTP.jl is no longer a dependency.
+- Added `properties(m)` to access the `PROPERTIES` block (e.g. `nd`, `Vd`, glass code,
+  density, and thermal dispersion coefficients).
+- Support the `NOTES` field (renamed from `COMMENTS` in the upstream `develop` branch).
+- Fixed `NaN` interpolation results for single-point tables and duplicate wavelengths.
+- Reject dispersion formulas with truncated coefficient lists at load time with an
+  `ArgumentError`.
+- Improved error messages for malformed URLs and missing or unreadable data files.
+- Removed HTTP.jl dependency.
