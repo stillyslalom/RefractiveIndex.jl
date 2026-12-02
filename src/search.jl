@@ -146,13 +146,11 @@ function _search_ids(given, what, ids)
     return found
 end
 
-_micron(x::Real) = Float64(x)
-_micron(x::AbstractQuantity) = _wavelength(x)
 _search_λ(::Nothing) = nothing
-_search_λ(λ::Union{Real, AbstractQuantity}) = (w = _micron(λ); (w, w))
+_search_λ(λ::Number) = (w = _µm(λ); (w, w))
 _search_λ((x, u)::Tuple{Real, AbstractString}) = (w = _wavelength(x, u); (w, w))
 _search_λ(((a, b), u)::Tuple{Tuple{Real, Real}, AbstractString}) = minmax(_wavelength(a, u), _wavelength(b, u))
-_search_λ((a, b)::Tuple{Union{Real, AbstractQuantity}, Union{Real, AbstractQuantity}}) = minmax(_micron(a), _micron(b))
+_search_λ((a, b)::Tuple{Number, Number}) = minmax(_µm(a), _µm(b))
 _search_λ(λ) = throw(ArgumentError(
     "λ must be a wavelength (µm or Unitful), a (value, unit) tuple such as " *
     "(1550, \"nm\"), or an interval (min, max) / ((min, max), unit); got $(repr(λ))"))

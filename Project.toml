@@ -7,8 +7,13 @@ version = "0.6.0"
 Artifacts = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 DelimitedFiles = "8bb1440f-4735-579b-a4ab-409b98df4dab"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
-Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
+
+[weakdeps]
+Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
+
+[extensions]
+RefractiveIndexUnitfulExt = "Unitful"
 
 [compat]
 Aqua = "0.8"
@@ -27,6 +32,7 @@ Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
 [targets]
-test = ["Aqua", "ForwardDiff", "Logging", "Test"]
+test = ["Aqua", "ForwardDiff", "Logging", "Test", "Unitful"]

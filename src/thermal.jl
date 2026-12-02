@@ -63,7 +63,7 @@ end
 end
 
 _kelvin(T::Real) = Float64(T)
-_kelvin(T::AbstractQuantity) = ustrip(Float64, u"K", T)
+_kelvin(T) = throw(ArgumentError("T must be in K (a Real) or a Unitful temperature, got $(repr(T))"))
 
 @noinline _throw_no_thermal(m) = throw(ArgumentError(
     "$(m.name) has no SCHOTT `formula A` thermal_dispersion coefficients; evaluate without `T`."))

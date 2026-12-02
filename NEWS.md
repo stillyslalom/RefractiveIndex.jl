@@ -1,5 +1,13 @@
 # RefractiveIndex.jl release notes
 
+## v0.6.1 (unreleased)
+
+- **Unitful.jl as a package extension**: Unitful is now a weak dependency, loaded through
+  `RefractiveIndexUnitfulExt` after `using Unitful`. Without it, `using RefractiveIndex`
+  loads in ~0.13 s instead of ~0.21 s. Common unit strings (`"nm"`, `"µm"`, `"Å"`, `"eV"`,
+  `"THz"`, `"cm-1"`, ...) work without Unitful. Other strings (such as `"inch"`) need
+  `using Unitful` and otherwise throw an `ArgumentError`.
+
 ## v0.6.0 (2026-12-01)
 
 ### Breaking changes
