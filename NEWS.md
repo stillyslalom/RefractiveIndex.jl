@@ -13,12 +13,17 @@
   its dispersion formula and `k` from its tabulated data).
 
   *Migration:* Replace `m[1]`/`m[2]` indexing with `m`, and `extinction(m[2], λ)` with
-  `extinction(m, λ)`.
+  `extinction(m, λ)`. Until then, `m[i]` still returns the material of `DATA` entry `i`, as
+  in v0.5, with a deprecation warning. `length`, iteration, and `m isa Vector` are not
+  supported.
 - **Wavelength bounds checking** ([#16](https://github.com/stillyslalom/RefractiveIndex.jl/issues/16)):
   Evaluating dispersion formulas outside their stated wavelength range now throws a
   `DomainError`, matching tabulated data. Pass `extrapolate=true` to `m(λ)`, `dispersion`,
   `extinction`, or `permittivity` to extrapolate formulas or clamp tabulated data to its
-  endpoints.
+  endpoints. To make a material extrapolate by default, including when another package
+  evaluates it without the keyword, construct it with
+  `RefractiveMaterial(...; extrapolate=true)` or copy it with
+  `RefractiveMaterial(m; extrapolate=true)`. The call-site keyword still overrides it.
 - **Concrete `RefractiveMaterial` type**: `RefractiveMaterial` is no longer parameterized by
   formula type. Per-formula structs (`Sellmeier`, `Polynomial`, etc.) and
   `TabulatedN`/`TabulatedK` are replaced by `RefractiveIndex.Formula` (`f.kind` in `1:9`)

@@ -227,6 +227,70 @@ end
         @test (@test_deprecated Ar.comment) == Ar.notes
         @test (@test_deprecated Ar.specs) == conditions(Ar)
         @test (@test_deprecated specifications(Ar)) == conditions(Ar)
+
+        # v0.5 indexing: pages with several DATA entries loaded as a Vector, one per entry
+        n1 = @test_deprecated F1[1]                       # formula n
+        @test n1 isa RefractiveMaterial && n1.k === nothing && n1.n isa RefractiveIndex.Formula
+        @test n1(0.5) == F1(0.5) && λrange(n1) == λrange(F1, :n)
+        k2 = @test_deprecated F1[end]                     # tabulated k
+        @test k2.n === nothing && extinction(k2, 0.35) == extinction(F1, 0.35)
+        @test λrange(k2) == λrange(F1, :k) && k2.thermal === nothing
+        PVP = RefractiveMaterial("organic", "polyvinylpyrrolidone", "Konig")
+        nk = @test_deprecated PVP[2]                      # tabulated nk keeps both
+        @test nk.n isa RefractiveIndex.LinearTable && nk.k isa RefractiveIndex.LinearTable
+        ZnS = @test_deprecated RefractiveMaterial("main", "ZnS", "Amotchkina")[1]
+        @test ZnS.k === nothing && λrange(ZnS) == (0.4, 14.0) && ZnS(2.0) isa Float64
+        @test_throws BoundsError F1[3]
+        @test_throws ArgumentError Ar[1]                  # single entry: never a Vector
+        @test_throws ArgumentError RefractiveMaterial(; n=([0.5, 0.6], [1.5, 1.4]))[1]
+    end
+
+    @testset "Default extrapolation" begin
+        λ = 5.0                                           # outside air/Ciddor (0.23–1.69 µm)
+        air = RefractiveMaterial("other", "air", "Ciddor")
+        airx = RefractiveMaterial("other", "air", "Ciddor"; extrapolate=true)
+        @test !air.extrapolate && airx.extrapolate
+        @test_throws DomainError air(λ)
+        @test airx(λ) == air(λ; extrapolate=true) == dispersion(airx, λ)
+        @test airx(5u"μm") == airx(5000, "nm") == airx(λ)
+        @test permittivity(airx, λ) == permittivity(air, λ; extrapolate=true)
+        @test_throws DomainError airx(λ; extrapolate=false)  # the call-site keyword wins
+        @test_throws DomainError permittivity(airx, λ; extrapolate=false)
+
+        # Copies with a new default
+        off = RefractiveMaterial(airx; extrapolate=false)
+        @test !off.extrapolate && off.id == air.id && off.n == air.n
+        @test RefractiveMaterial(air; extrapolate=true)(λ) == airx(λ)
+        @test RefractiveMaterial(airx).extrapolate
+
+        # Every constructor accepts it
+        SiO = RefractiveMaterial("main", "SiO", "Hass"; extrapolate=true)
+        @test extinction(SiO, 100.0) == extinction(SiO, λrange(SiO, :k)[2])
+        @test RefractiveMaterial("https://refractiveindex.info/?shelf=other&book=air&page=Ciddor"; extrapolate=true).extrapolate
+        @test RefractiveMaterial(first(RefractiveIndex.search("Ciddor"; book="air")); extrapolate=true).extrapolate
+        @test RefractiveMaterial(; n=([0.5, 0.6], [1.5, 1.4]), extrapolate=true)(1.0) == 1.4
+        file = joinpath(mktempdir(), "Ciddor.yml")
+        cp(joinpath(RefractiveIndex.default_database().root, "data",
+                    RefractiveIndex.default_database().nk[("other", "air", "Ciddor")].path), file)
+        @test RefractiveMaterial(file; extrapolate=true)(λ) == airx(λ)
+        LiNbO3 = RefractiveIndex.optical_components("main", "LiNbO3", "Zelmon-o"; extrapolate=true)
+        @test all(m -> m.extrapolate, LiNbO3)
+        F1x = RefractiveMaterial("specs", "HIKARI-optical", "F1"; extrapolate=true)
+        @test (@test_deprecated F1x[1]).extrapolate         # indexing keeps the default
+
+        # Temperature range of catalog glasses
+        NBK7x = RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7"; extrapolate=true)
+        @test NBK7x(0.58756; T=500) == RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7")(0.58756; T=500, extrapolate=true)
+
+        # Display
+        @test sprint(show, airx) == "RefractiveMaterial(\"other\", \"air\", \"Ciddor\"; extrapolate=true)"
+        @test sprint(show, air) == "RefractiveMaterial(\"other\", \"air\", \"Ciddor\")"
+        @test endswith(sprint(show, MIME"text/plain"(), airx), "\n  extrapolate: true")
+        @test !occursin("extrapolate", sprint(show, MIME"text/plain"(), air))
+        @test occursin("Extrapolate: true", sprint(showmetadata, airx))
+        @test sprint(show, RefractiveMaterial(; n=([0.5, 0.6], [1.5, 1.4]), name="s", extrapolate=true)) ==
+              "RefractiveMaterial(<s>; extrapolate=true)"
+        @test isconcretetype(RefractiveMaterial)
     end
 
     @testset "Metadata" begin

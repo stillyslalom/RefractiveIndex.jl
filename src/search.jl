@@ -18,7 +18,8 @@ struct PageMatch
     database::Database
 end
 
-RefractiveMaterial(match::PageMatch) = RefractiveMaterial(match.id...; database=match.database)
+RefractiveMaterial(match::PageMatch; extrapolate::Bool=false) =
+    RefractiveMaterial(match.id...; database=match.database, extrapolate)
 
 # Indexed catalog entry with HTML stripped for display and lowercased/space-normalized
 # strings (`text`, `book`, `names`) precomputed for query matching.

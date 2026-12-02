@@ -53,10 +53,11 @@ struct RefractiveMaterial
     conditions::Dict{Symbol, Any}               # CONDITIONS (merged with legacy SPECS)
     properties::Dict{Symbol, Any}               # PROPERTIES
     data::Vector{Dict{Symbol, Any}}             # raw YAML DATA entries
+    extrapolate::Bool                           # default for the `extrapolate` keyword
 end
 
 """
-    RefractiveMaterial(shelf, book, page; database=RefractiveIndex.default_database())
+    RefractiveMaterial(shelf, book, page; database=RefractiveIndex.default_database(), extrapolate=false)
 
 Load refractive index (`n`) and extinction coefficient (`k`) data from the
 [refractiveindex.info](https://refractiveindex.info/) database for the specified `shelf`,
@@ -95,7 +96,11 @@ merged into a single `RefractiveMaterial` with `m.n` (`Formula` or `LinearTable`
 
 Evaluating outside a quantity's valid wavelength range throws a `DomainError`. Pass
 `extrapolate=true` to evaluate dispersion formulas beyond their stated bounds or clamp
-tabulated data to its endpoint values.
+tabulated data to its endpoint values. Passed to the constructor, `extrapolate` sets the
+material's default (`m.extrapolate`), so code that calls `m(λ)` or `dispersion(m, λ)`
+without the keyword (e.g. another package) extrapolates too; the keyword at the call site
+still overrides it. `RefractiveMaterial(m; extrapolate=true)` copies an existing material
+with a new default.
 
 !!! warning
     Dispersion formulas are empirical fits that can diverge or fail (for example, taking
@@ -134,21 +139,31 @@ ERROR: DomainError with 0.35:
 
 julia> F1(0.35; extrapolate=true)
 1.6814091270241491
+
+julia> F1x = RefractiveMaterial("specs", "HIKARI-optical", "F1"; extrapolate=true);
+
+julia> F1x(0.35)
+1.6814091270241491
 ```
 """
-function RefractiveMaterial(shelf, book, page; database::Database=default_database())
+function RefractiveMaterial(shelf, book, page; database::Database=default_database(),
+                            extrapolate::Bool=false)
     key = _resolve(database, (String(shelf), String(book), String(page)))
     metadata = database.nk[key]
     path = joinpath(database.root, "data", metadata.path)
     isfile(path) || error("Data file for $(join(key, '/')) not found: $path")
-    return _load_material(path, string(key[2], " ($(metadata.name))"), key)
+    return _load_material(path, string(key[2], " ($(metadata.name))"), key; extrapolate)
 end
+
+# Copy `m` with a new `extrapolate` default
+RefractiveMaterial(m::RefractiveMaterial; extrapolate::Bool=getfield(m, :extrapolate)) =
+    RefractiveMaterial(ntuple(i -> getfield(m, i), fieldcount(RefractiveMaterial) - 1)..., extrapolate)
 
 # Empty YAML keys (`NOTES:`) parse as `nothing`; normalize to `""` / empty `Dict`
 _text(yaml, key) = string(something(get(yaml, key, nothing), ""))
 _block(yaml, key) = Dict{Symbol, Any}(something(get(yaml, key, nothing), Dict{Symbol, Any}()))
 
-function _load_material(path, name, id=("", "", ""))
+function _load_material(path, name, id=("", "", ""); extrapolate::Bool=false)
     yaml = try
         YAML.load_file(path; dicttype=Dict{Symbol, Any})
     catch e
@@ -167,7 +182,8 @@ function _load_material(path, name, id=("", "", ""))
         e isa ArgumentError ? throw(ArgumentError("$path: $(e.msg)")) : rethrow()
     end
     thermal = _thermal(props, conditions)
-    return RefractiveMaterial(name, id, reference, notes, n, k, nrange, krange, thermal, conditions, props, data)
+    return RefractiveMaterial(name, id, reference, notes, n, k, nrange, krange, thermal, conditions,
+                              props, data, extrapolate)
 end
 
 # Upstream `develop` renamed `direction` to `optical_component` in `CONDITIONS`; expose
@@ -180,8 +196,8 @@ function _normalize_conditions!(conditions::Dict{Symbol, Any})
 end
 
 """
-    RefractiveMaterial(url::String; database=RefractiveIndex.default_database())
-    RefractiveMaterial(file::String)
+    RefractiveMaterial(url::String; database=RefractiveIndex.default_database(), extrapolate=false)
+    RefractiveMaterial(file::String; extrapolate=false)
 
 Extract `(shelf, book, page)` from a refractiveindex.info URL and load the corresponding
 entry from the local database (no internet connection required).
@@ -205,12 +221,12 @@ Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)
   k: none
 ```
 """
-function RefractiveMaterial(url::String; database::Database=default_database())
+function RefractiveMaterial(url::String; database::Database=default_database(), extrapolate::Bool=false)
     if _is_data_file(url)
         isfile(url) || throw(ArgumentError("No such file: $url"))
-        return _load_material(url, first(splitext(basename(url))))
+        return _load_material(url, first(splitext(basename(url))); extrapolate)
     end
-    return RefractiveMaterial(_url_id(url)...; database)
+    return RefractiveMaterial(_url_id(url)...; database, extrapolate)
 end
 
 _is_data_file(s::AbstractString) = !occursin("://", s) && occursin(r"\.ya?ml$"i, s)
@@ -230,7 +246,7 @@ end
 
 """
     RefractiveMaterial(; n=nothing, k=nothing, name="custom material", reference="",
-                       notes="", conditions=Dict(), properties=Dict())
+                       notes="", conditions=Dict(), properties=Dict(), extrapolate=false)
 
 Construct a `RefractiveMaterial` from user-supplied dispersion or extinction data:
 
@@ -272,7 +288,7 @@ julia> RefractiveMaterial(; n=(cauchy, (0.4, 1.0)), name="fit")(0.55)
 function RefractiveMaterial(; n=nothing, k=nothing, name::AbstractString="custom material",
                             reference::AbstractString="", notes::AbstractString="",
                             conditions::AbstractDict=Dict{Symbol, Any}(),
-                            properties::AbstractDict=Dict{Symbol, Any}())
+                            properties::AbstractDict=Dict{Symbol, Any}(), extrapolate::Bool=false)
     ndata, nrange = _user_data(n, "n")
     kdata, krange = _user_data(k, "k")
     ndata === nothing && kdata === nothing && throw(ArgumentError(
@@ -281,7 +297,7 @@ function RefractiveMaterial(; n=nothing, k=nothing, name::AbstractString="custom
     props = Dict{Symbol, Any}(Symbol(key) => v for (key, v) in properties)
     return RefractiveMaterial(String(name), ("", "", ""), String(reference), String(notes),
                               ndata, kdata, nrange, krange, _thermal(props, conds), conds, props,
-                              Dict{Symbol, Any}[])
+                              Dict{Symbol, Any}[], extrapolate)
 end
 
 _µm(λ::Real) = Float64(λ)
@@ -347,15 +363,33 @@ function Base.getproperty(m::RefractiveMaterial, s::Symbol)
     return getfield(m, s)
 end
 
+# Deprecated v0.5 indexing. Pages with several `DATA` entries loaded as a `Vector` with one
+# material per entry (e.g. `m[1]` the `n` formula, `m[2]` the `k` table). `m[i]` rebuilds
+# entry `i` as its own material, reproducing that element.
+function Base.getindex(m::RefractiveMaterial, i::Integer)
+    data = getfield(m, :data)
+    length(data) > 1 || throw(ArgumentError(
+        "$(m.name) has a single DATA entry and is not indexable. Use the material directly."))
+    checkbounds(Bool, data, i) || throw(BoundsError(m, i))
+    Base.depwarn("Indexing a RefractiveMaterial is deprecated. Pages with several DATA " *
+                 "entries now load as one material with both n and k: use `m(λ)`, " *
+                 "`extinction(m, λ)`, `m.n` or `m.k` instead of `m[$i]`.", :getindex)
+    n, nrange, k, krange = _sources(data[i:i])
+    thermal = n === nothing ? nothing : getfield(m, :thermal)
+    return RefractiveMaterial(m.name, m.id, m.reference, m.notes, n, k, nrange, krange, thermal,
+                              getfield(m, :conditions), getfield(m, :properties), data[i:i],
+                              getfield(m, :extrapolate))
+end
+Base.firstindex(::RefractiveMaterial) = 1
+Base.lastindex(m::RefractiveMaterial) = length(getfield(m, :data))
+
 ## Display
 
 function show(io::IO, m::RefractiveMaterial)
     id = getfield(m, :id)
-    if all(!isempty, id)
-        print(io, "RefractiveMaterial(", join(map(repr, id), ", "), ")")
-    else
-        print(io, "RefractiveMaterial(<", m.name, ">)")
-    end
+    args = all(!isempty, id) ? join(map(repr, id), ", ") : "<$(m.name)>"
+    kw = getfield(m, :extrapolate) ? "; extrapolate=true" : ""
+    print(io, "RefractiveMaterial(", args, kw, ")")
 end
 
 _describe(::Nothing, _) = "none"
@@ -366,6 +400,7 @@ function show(io::IO, ::MIME"text/plain", m::RefractiveMaterial)
     println(io, m.name)
     println(io, "  n: ", _describe(m.n, m.nrange))
     print(io, "  k: ", _describe(m.k, m.krange))
+    getfield(m, :extrapolate) && print(io, "\n  extrapolate: true")
 end
 
 """
@@ -392,6 +427,7 @@ function showmetadata(io::IO, rm::RefractiveMaterial)
     println(io, "Notes: ", rstrip(rm.notes))
     println(io, "n: ", _describe(rm.n, rm.nrange))
     println(io, "k: ", _describe(rm.k, rm.krange))
+    rm.extrapolate && println(io, "Extrapolate: true")
     println(io, "Conditions: ", rm.conditions)
     isempty(rm.properties) || println(io, "Properties: ", rm.properties)
 end
@@ -497,11 +533,12 @@ end
 ## Evaluation
 
 """
-    dispersion(m::RefractiveMaterial, λ; extrapolate=false, T=nothing)
+    dispersion(m::RefractiveMaterial, λ; extrapolate=m.extrapolate, T=nothing)
 
 Return the refractive index `n` of material `m` at wavelength `λ` (equivalent to `m(λ)`).
 Throws an `ArgumentError` if `m` has no refractive index data, and a `DomainError` if `λ`
 falls outside `λrange(m, :n)` unless `extrapolate=true` (see [`RefractiveMaterial`](@ref)).
+`extrapolate` defaults to the material's setting, `false` unless set at construction.
 
 `λ` may be given in µm (`Real`), as a Unitful length/energy/frequency/wavenumber
 (`dispersion(m, 532u"nm")`, `dispersion(m, 2u"eV")`), or with a unit string
@@ -545,7 +582,7 @@ julia> NBK7(587.56u"nm"; T=60u"°C")
 1.5169156887390853
 ```
 """
-function dispersion(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false,
+function dispersion(m::RefractiveMaterial, λ::Real; extrapolate::Bool=getfield(m, :extrapolate),
                     T::Union{Nothing, Real, AbstractQuantity}=nothing)
     n = m.n
     n === nothing && _throw_no_data(m, "refractive index")
@@ -556,14 +593,14 @@ function dispersion(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false,
 end
 
 """
-    extinction(m::RefractiveMaterial, λ; extrapolate=false)
+    extinction(m::RefractiveMaterial, λ; extrapolate=m.extrapolate)
 
 Return the extinction coefficient `k` of material `m` at wavelength `λ` (in µm, as a Unitful
 spectral quantity, or with a unit string). Throws an `ArgumentError` if `m` has no
 extinction data, and a `DomainError` if `λ` falls outside `λrange(m, :k)` unless
 `extrapolate=true`.
 """
-function extinction(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false)
+function extinction(m::RefractiveMaterial, λ::Real; extrapolate::Bool=getfield(m, :extrapolate))
     k = m.k
     k === nothing && _throw_no_data(m, "extinction")
     λ = Float64(λ)
@@ -572,7 +609,7 @@ function extinction(m::RefractiveMaterial, λ::Real; extrapolate::Bool=false)
 end
 
 """
-    permittivity(m::RefractiveMaterial, λ; convention=:physics, extrapolate=false, T=nothing)
+    permittivity(m::RefractiveMaterial, λ; convention=:physics, extrapolate=m.extrapolate, T=nothing)
 
 Return the complex relative permittivity `ε = (n ± ik)²` of material `m` at wavelength `λ`
 (taking `k = 0` when `m` has no extinction data).
@@ -599,7 +636,8 @@ julia> permittivity(SiO, 0.6; convention=:engineering)
 3.8633404437869827 - 0.003931076923076923im
 ```
 """
-function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physics, extrapolate::Bool=false,
+function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physics,
+                      extrapolate::Bool=getfield(m, :extrapolate),
                       T::Union{Nothing, Real, AbstractQuantity}=nothing)
     convention in (:physics, :engineering) ||
         throw(ArgumentError("convention must be :physics or :engineering, got $(repr(convention))"))

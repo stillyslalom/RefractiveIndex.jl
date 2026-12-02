@@ -63,9 +63,9 @@ _component_stems(database::Database, key, label) =
              for stem in (_component_stem(name, label),) if stem !== nothing)
 
 """
-    RefractiveIndex.optical_components(shelf, book, page; database=RefractiveIndex.default_database())
-    RefractiveIndex.optical_components(url; database)
-    RefractiveIndex.optical_components(match::RefractiveIndex.PageMatch)
+    RefractiveIndex.optical_components(shelf, book, page; database=RefractiveIndex.default_database(), extrapolate=false)
+    RefractiveIndex.optical_components(url; database, extrapolate)
+    RefractiveIndex.optical_components(match::RefractiveIndex.PageMatch; extrapolate)
 
 Load all polarization components or principal axes of an anisotropic crystal dataset as a
 `NamedTuple` of [`RefractiveMaterial`](@ref)s, such as `(o = …, e = …)` for uniaxial
@@ -81,7 +81,7 @@ upstream schemas) for biaxial crystals. Unlabeled pages fall back to `-o` or `-e
 the page ID.
 
 Each returned component is an independent `RefractiveMaterial` with its own wavelength
-range. Throws an `ArgumentError` if the seed page has no component label or no matching
+range. `extrapolate` sets the default of every component (see [`RefractiveMaterial`](@ref)). Throws an `ArgumentError` if the seed page has no component label or no matching
 sibling components exist in the book.
 
 # Examples
@@ -98,8 +98,9 @@ julia> keys(KTP)
 (:alpha, :beta, :gamma)
 ```
 """
-function optical_components(shelf, book, page; database::Database=default_database())
-    seed = RefractiveMaterial(shelf, book, page; database)
+function optical_components(shelf, book, page; database::Database=default_database(),
+                            extrapolate::Bool=false)
+    seed = RefractiveMaterial(shelf, book, page; database, extrapolate)
     s, b, p = seed.id
     label = _component(seed)
     label === nothing && throw(ArgumentError(
@@ -117,7 +118,7 @@ function optical_components(shelf, book, page; database::Database=default_databa
                   any(name -> any(stem -> _matches_stem(name, stem), stems), _component_names(database, key))]
     for key in sort!(candidates)
         m = try
-            RefractiveMaterial(key...; database)
+            RefractiveMaterial(key...; database, extrapolate)
         catch e
             e isa InterruptException && rethrow()
             @warn "Skipping $(join(key, '/')), which failed to load" exception = e
@@ -137,9 +138,10 @@ function optical_components(shelf, book, page; database::Database=default_databa
     return NamedTuple{Tuple(Symbol.(labels))}(Tuple(found[l] for l in labels))
 end
 
-optical_components(url::String; database::Database=default_database()) =
-    optical_components(_url_id(url)...; database)
-optical_components(match::PageMatch) = optical_components(match.id...; database=match.database)
+optical_components(url::String; database::Database=default_database(), extrapolate::Bool=false) =
+    optical_components(_url_id(url)...; database, extrapolate)
+optical_components(match::PageMatch; extrapolate::Bool=false) =
+    optical_components(match.id...; database=match.database, extrapolate)
 
 # Suggest suffixed component pages (e.g. "Malitson-o", "Malitson-e") when given a bare stem ("Malitson")
 function _component_hint(database, id)

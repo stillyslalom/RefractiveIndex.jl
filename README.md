@@ -57,7 +57,7 @@ julia> λrange(F1, :n), λrange(F1, :k), λrange(F1) # n range, k range, overlap
 ((0.4, 0.7), (0.33, 0.7), (0.4, 0.7))
 ```
 
-Evaluating a material outside its valid wavelength range throws a `DomainError`. Pass `extrapolate=true` to extrapolate dispersion formulas or clamp tabulated data to its endpoints.
+Evaluating a material outside its valid wavelength range throws a `DomainError`. Pass `extrapolate=true` to extrapolate dispersion formulas or clamp tabulated data to its endpoints. Passed to the constructor, `RefractiveMaterial(...; extrapolate=true)` makes it the material's default, which also applies when another package (e.g. a transfer-matrix solver) evaluates the material.
 
 Catalog glasses with thermal dispersion coefficients (SCHOTT, OHARA, CDGM, HOYA, HIKARI, and SUMITA) can be evaluated at arbitrary temperatures via the `T` keyword (in K or any Unitful temperature). Following the SCHOTT TIE-19 model (valid from -100 °C to +140 °C), the returned index is relative to air at temperature `T`:
 ```julia
