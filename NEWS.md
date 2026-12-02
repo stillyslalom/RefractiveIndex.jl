@@ -1,6 +1,6 @@
 # RefractiveIndex.jl release notes
 
-## v0.6.0 (unreleased)
+## v0.6.0 (2026-12-01)
 
 ### Breaking changes
 
@@ -70,7 +70,10 @@
   matched by page ID or data file name, so pages with inconsistent catalog IDs still pair
   (5PCH `Wu-30.4-o` with `Wu-30.4C-e`).
   `conditions(m)[:optical_component]` provides a consistent component key across both
-  released (`direction`) and upstream `develop` (`optical_component`) schemas.
+  released (`direction`) and upstream `develop` (`optical_component`) schemas. Biaxial
+  field names follow the database labels and will change with the next database release,
+  which replaces principal indices (`alpha`/`beta`/`gamma`) with crystal axes
+  (`a`/`b`/`c`, `x`/`y`/`z`).
 - **Temperature-dependent dispersion**: `m(λ; T)`, `dispersion(m, λ; T)`, and
   `permittivity(m, λ; T)` evaluate `n` at temperature `T` (in K or any Unitful temperature)
   for catalog glasses with SCHOTT `formula A` thermal dispersion constants (`m.thermal`).

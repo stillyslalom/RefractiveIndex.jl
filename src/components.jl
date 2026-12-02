@@ -80,6 +80,13 @@ and `alpha`, `beta`, `gamma` (or crystal axes `a`, `b`, `c` / `x`, `y`, `z` in n
 upstream schemas) for biaxial crystals. Unlabeled pages fall back to `-o` or `-e` tokens in
 the page ID.
 
+!!! note
+    Biaxial field names will change with the next database release. The bundled release
+    labels principal indices (`alpha`, `beta`, `gamma`, ordered nα < nβ < nγ). Upstream
+    `develop` labels crystal axes instead (`a`, `b`, `c` or `x`, `y`, `z`), mapped
+    differently for each crystal, so no fixed renaming applies. Uniaxial `o`/`e` names are
+    unaffected.
+
 Each returned component is an independent `RefractiveMaterial` with its own wavelength
 range. `extrapolate` sets the default of every component (see [`RefractiveMaterial`](@ref)). Throws an `ArgumentError` if the seed page has no component label or no matching
 sibling components exist in the book.
