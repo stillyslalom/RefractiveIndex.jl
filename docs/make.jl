@@ -15,6 +15,7 @@ makedocs(;
     ),
     pages=[
         "Home" => "index.md",
+        "Custom materials" => "own_data.md",
     ],
 )
 
