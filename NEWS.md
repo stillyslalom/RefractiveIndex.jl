@@ -2,6 +2,16 @@
 
 ## v0.6.1 (unreleased)
 
+- **Gas temperature and pressure**: Gas data (pages with `temperature` and `pressure` in
+  `CONDITIONS`, such as `main/Ar/Peck-15C` or `other/air/Ciddor`) evaluates at other states
+  via `m(λ; T, p)`, `dispersion`, and `permittivity`. `T` is in K and `p` in Pa, or any
+  Unitful temperature and pressure (`m(λ; T=25u"°C", p=2u"bar")`); an omitted keyword keeps
+  its reference value. The Lorentz–Lorenz function `(n² - 1) / (n² + 2)` scales with
+  ideal-gas density `p/T`. `m.thermal` holds the reference state as a
+  `RefractiveIndex.IdealGas`. Custom materials with `conditions` `:temperature` and
+  `:pressure` gain the same model. Passing `p` to a non-gas material throws an
+  `ArgumentError`.
+
 - **Unitful.jl as a package extension**: Unitful is now a weak dependency, loaded through
   `RefractiveIndexUnitfulExt` after `using Unitful`. Without it, `using RefractiveIndex`
   loads in ~0.13 s instead of ~0.21 s. Common unit strings (`"nm"`, `"µm"`, `"Å"`, `"eV"`,

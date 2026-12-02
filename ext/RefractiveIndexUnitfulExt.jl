@@ -16,6 +16,7 @@ const SPECTRAL_DIMS = Union{LENGTH_DIM, ENERGY_DIM, FREQUENCY_DIM, WAVENUMBER_DI
 
 RefractiveIndex._µm(x::AbstractQuantity) = _wavelength(x, dimension(x))
 RefractiveIndex._kelvin(T::AbstractQuantity) = ustrip(Float64, u"K", T)
+RefractiveIndex._pascal(p::AbstractQuantity) = ustrip(Float64, u"Pa", p)
 
 # Convert directly through eV, THz, and cm⁻¹ to avoid intermediate rescaling on common inputs
 _wavelength(x, ::LENGTH_DIM) = ustrip(Float64, u"μm", x)

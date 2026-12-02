@@ -9,6 +9,7 @@
         material.k === nothing || extinction(material, midrange(λrange(material, :k)))
         material.n === nothing || permittivity(material, midrange(λrange(material)))
         material.thermal === nothing || material(midrange(λrange(material, :n)); T=material.thermal.T0 + 10)
+        material.thermal isa IdealGas && material(midrange(λrange(material, :n)); p=2e5)
     end
 
     function exercise_n2(material)

@@ -49,7 +49,7 @@ struct RefractiveMaterial
     k::Union{Nothing, LinearTable}
     nrange::Tuple{Float64, Float64}             # valid λ range of `n` in µm (NaN if absent)
     krange::Tuple{Float64, Float64}             # valid λ range of `k` in µm (NaN if absent)
-    thermal::Union{Nothing, ThermalDispersion}  # dn/dT parameters for `n`
+    thermal::Union{Nothing, ThermalDispersion, IdealGas}  # temperature/pressure model for `n`
     conditions::Dict{Symbol, Any}               # CONDITIONS (merged with legacy SPECS)
     properties::Dict{Symbol, Any}               # PROPERTIES
     data::Vector{Dict{Symbol, Any}}             # raw YAML DATA entries
@@ -72,6 +72,7 @@ coordinate:
     m(λ, "nm")                   # numeric value + unit string
     m(2u"eV"), m(2, "eV")        # photon energy, frequency (THz), or wavenumber (cm⁻¹)
     m(λ; T=313.15)               # temperature-adjusted index in K (see `dispersion`)
+    m(λ; T=300, p=2e5)           # gas at temperature (K) and pressure (Pa)
 
 Photon energies `E`, frequencies `f`, and spectroscopic wavenumbers `ν̃` (as Unitful
 quantities or unit strings such as `"eV"`, `"meV"`, `"THz"`, `"Hz"`, `"cm-1"`, `"cm^-1"`,
@@ -185,7 +186,7 @@ function _load_material(path, name, id=("", "", ""); extrapolate::Bool=false)
     catch e
         e isa ArgumentError ? throw(ArgumentError("$path: $(e.msg)")) : rethrow()
     end
-    thermal = _thermal(props, conditions)
+    thermal = _temperature_model(props, conditions)
     return RefractiveMaterial(name, id, reference, notes, n, k, nrange, krange, thermal, conditions,
                               props, data, extrapolate)
 end
@@ -265,7 +266,9 @@ sorted by wavelength automatically, averaging duplicate wavelengths.
 `conditions` (e.g. `:temperature` in K) and `properties` populate [`conditions`](@ref) and
 [`properties`](@ref). Supplying SCHOTT `formula A` constants under
 `properties[:thermal_dispersion]` alongside `conditions[:temperature]` enables temperature
-evaluation via `T` in [`dispersion`](@ref).
+evaluation via `T` in [`dispersion`](@ref). For a gas, supplying `conditions[:temperature]`
+(K) and `conditions[:pressure]` (Pa) enables evaluation at other temperatures and pressures
+via `T` and `p`.
 
 See [Custom materials](@ref) for details and curve-fitting examples.
 
@@ -300,7 +303,7 @@ function RefractiveMaterial(; n=nothing, k=nothing, name::AbstractString="custom
     conds = _normalize_conditions!(Dict{Symbol, Any}(Symbol(key) => v for (key, v) in conditions))
     props = Dict{Symbol, Any}(Symbol(key) => v for (key, v) in properties)
     return RefractiveMaterial(String(name), ("", "", ""), String(reference), String(notes),
-                              ndata, kdata, nrange, krange, _thermal(props, conds), conds, props,
+                              ndata, kdata, nrange, krange, _temperature_model(props, conds), conds, props,
                               Dict{Symbol, Any}[], extrapolate)
 end
 
@@ -534,7 +537,7 @@ end
 ## Evaluation
 
 """
-    dispersion(m::RefractiveMaterial, λ; extrapolate=m.extrapolate, T=nothing)
+    dispersion(m::RefractiveMaterial, λ; extrapolate=m.extrapolate, T=nothing, p=nothing)
 
 Return the refractive index `n` of material `m` at wavelength `λ` (equivalent to `m(λ)`).
 Throws an `ArgumentError` if `m` has no refractive index data, and a `DomainError` if `λ`
@@ -546,13 +549,18 @@ falls outside `λrange(m, :n)` unless `extrapolate=true` (see [`RefractiveMateri
 (`dispersion(m, 532, "nm")`, `dispersion(m, 500, "THz")`, `dispersion(m, 20000, "cm-1")`).
 [`extinction`](@ref) and [`permittivity`](@ref) accept the same spectral inputs.
 
-# Temperature dependence
+# Temperature and pressure dependence
 
-When `T=nothing` (default), `dispersion` returns the catalog index at its reference
-temperature `conditions(m)[:temperature]` (in K). For catalog glasses with SCHOTT thermal
-dispersion coefficients (`m.thermal`, parsed from `properties(m)[:thermal_dispersion]`),
-passing `T` (in K or any Unitful temperature such as `40u"°C"`) evaluates the
-temperature-shifted index via the SCHOTT TIE-19 model:
+When `T=nothing` and `p=nothing` (default), `dispersion` returns the data value at its
+reference conditions `conditions(m)[:temperature]` (in K) and `conditions(m)[:pressure]`
+(in Pa). Plain numbers for `T` and `p` are in kelvin and pascal; Unitful quantities such as
+`40u"°C"` or `2u"bar"` convert automatically.
+
+## Glasses
+
+For catalog glasses with SCHOTT thermal dispersion coefficients (`m.thermal isa
+RefractiveIndex.ThermalDispersion`, parsed from `properties(m)[:thermal_dispersion]`),
+passing `T` evaluates the temperature-shifted index via the SCHOTT TIE-19 model:
 
 - Returns the refractive index **relative to ambient air** at temperature `T` and standard
   pressure (101.325 kPa), matching glass catalog conventions (`Δn_rel/ΔT` in data sheets;
@@ -561,8 +569,21 @@ temperature-shifted index via the SCHOTT TIE-19 model:
 - Throws a `DomainError` when `T` falls outside the TIE-19 validity range (-100 °C to
   +140 °C) or when `λ ≤ |λ_TK|` (the thermal pole wavelength), unless `extrapolate=true`.
 
-Throws an `ArgumentError` if `T` is specified for a material without `formula A` thermal
-dispersion coefficients.
+Passing `p` throws an `ArgumentError`: the model fixes standard pressure.
+
+## Gases
+
+For gases (`m.thermal isa RefractiveIndex.IdealGas`: data with both `temperature` and
+`pressure` in `CONDITIONS`), passing `T`, `p`, or both evaluates the absolute (vacuum)
+index at that state. An omitted `T` or `p` keeps its reference value. The Lorentz–Lorenz
+function `(n² - 1) / (n² + 2)` scales with ideal-gas number density `∝ p/T`, so `n - 1` is
+nearly proportional to `p/T` for dilute gases. The model neglects compressibility
+(non-ideal gas) effects and the temperature dependence of molecular polarizability; check
+high-pressure results against real-gas densities. Throws a `DomainError` unless `T > 0` and
+`p ≥ 0`.
+
+Throws an `ArgumentError` if `T` is specified for a material without either model, or `p`
+for a material without gas reference conditions.
 
 # Examples
 ```julia-repl
@@ -581,16 +602,21 @@ julia> using Unitful
 
 julia> NBK7(587.56u"nm"; T=60u"°C")
 1.5169156887390853
+
+julia> Ar = RefractiveMaterial("main", "Ar", "Peck-15C");
+
+julia> Ar(0.8), Ar(0.8; p=2u"bar"), Ar(0.8; T=25u"°C", p=2u"bar")
+(1.000265153441268, 1.0005233947525676, 1.0005058385242864)
 ```
 """
 function dispersion(m::RefractiveMaterial, λ::Real; extrapolate::Bool=getfield(m, :extrapolate),
-                    T::Union{Nothing, Number}=nothing)
+                    T::Union{Nothing, Number}=nothing, p::Union{Nothing, Number}=nothing)
     n = m.n
     n === nothing && _throw_no_data(m, "refractive index")
     λ = Float64(λ)
     extrapolate || _inrange(λ, m.nrange) || _throw_range(m, λ, m.nrange, "refractive index")
-    T === nothing && return n(λ)
-    return _at_temperature(m, n(λ), λ, _kelvin(T), extrapolate)
+    T === nothing && p === nothing && return n(λ)
+    return _at_conditions(m, m.thermal, n(λ), λ, T, p, extrapolate)
 end
 
 """
@@ -610,7 +636,7 @@ function extinction(m::RefractiveMaterial, λ::Real; extrapolate::Bool=getfield(
 end
 
 """
-    permittivity(m::RefractiveMaterial, λ; convention=:physics, extrapolate=m.extrapolate, T=nothing)
+    permittivity(m::RefractiveMaterial, λ; convention=:physics, extrapolate=m.extrapolate, T=nothing, p=nothing)
 
 Return the complex relative permittivity `ε = (n ± ik)²` of material `m` at wavelength `λ`
 (taking `k = 0` when `m` has no extinction data).
@@ -623,8 +649,8 @@ The sign of the imaginary part follows the chosen harmonic time dependence:
   media).
 
 Throws a `DomainError` if `λ` falls outside the valid range of `n` or `k` unless
-`extrapolate=true`. Passing `T` adjusts `n` for temperature as in [`dispersion`](@ref),
-leaving `k` at its tabulated value.
+`extrapolate=true`. Passing `T` or `p` adjusts `n` for temperature and pressure as in
+[`dispersion`](@ref), leaving `k` at its tabulated value.
 
 # Examples
 ```julia-repl
@@ -639,10 +665,10 @@ julia> permittivity(SiO, 0.6; convention=:engineering)
 """
 function permittivity(m::RefractiveMaterial, λ::Real; convention::Symbol=:physics,
                       extrapolate::Bool=getfield(m, :extrapolate),
-                      T::Union{Nothing, Number}=nothing)
+                      T::Union{Nothing, Number}=nothing, p::Union{Nothing, Number}=nothing)
     convention in (:physics, :engineering) ||
         throw(ArgumentError("convention must be :physics or :engineering, got $(repr(convention))"))
-    n = dispersion(m, λ; extrapolate, T)
+    n = dispersion(m, λ; extrapolate, T, p)
     k = m.k === nothing ? 0.0 : extinction(m, λ; extrapolate)
     ñ = convention === :physics ? complex(n, k) : complex(n, -k)
     return ñ * ñ

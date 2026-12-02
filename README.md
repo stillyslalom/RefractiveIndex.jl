@@ -72,6 +72,19 @@ julia> NBK7(0.58756), NBK7(0.58756; T=333.15), NBK7(0.58756; T=60u"°C")
 (1.5168001097398938, 1.5169156887390853, 1.5169156887390853)
 ```
 
+Gas data (pages with a reference `temperature` and `pressure` in `conditions(m)`) can be evaluated at other temperatures and pressures via `T` and `p` (in Pa or any Unitful pressure). The Lorentz–Lorenz function `(n² - 1) / (n² + 2)` scales with ideal-gas density `p/T`:
+```julia
+julia> Ar = RefractiveMaterial("main", "Ar", "Peck-15C");
+
+julia> conditions(Ar) # reference temperature (K) and pressure (Pa)
+Dict{Symbol, Any} with 2 entries:
+  :temperature => 288.15
+  :pressure    => 101325
+
+julia> Ar(0.8), Ar(0.8; p=2u"bar"), Ar(0.8; T=25u"°C", p=2u"bar")
+(1.000265153441268, 1.0005233947525676, 1.0005058385242864)
+```
+
 Use `RefractiveIndex.search` to query the catalog by material name, formula, author, or common alias (e.g. `"sapphire"` for Al₂O₃). Results can be filtered by available data (`quantity=:n`, `:k`, or `:nk`) and required wavelength or interval (`λ`):
 ```julia
 julia> matches = RefractiveIndex.search("sapphire"; quantity=:nk, λ=10)

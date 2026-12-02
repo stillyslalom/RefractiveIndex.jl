@@ -164,6 +164,11 @@ end
         end
         stack(ms, λ) = sum(m -> m(λ; extrapolate=true), ms)
         @test allocated(stack, mats, 3.0) == 0
+        # Glass (ThermalDispersion) and gas (IdealGas) temperature models at one call site
+        heated = [mats[1], RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7")]
+        stack_T(ms, λ, T) = sum(m -> m(λ; T), ms)
+        @test (@inferred stack_T(heated, 0.8, 300.0)) isa Float64
+        @test allocated(stack_T, heated, 0.8, 300.0) == 0
     end
 
     @testset "Formula evaluation" begin
@@ -685,7 +690,9 @@ end
         @test NIFSV(0.3; T=300) isa Float64
 
         # Pages without temperature coefficients (or with other types: single dn/dT values)
-        @test_throws ArgumentError RefractiveMaterial("main", "Ar", "Peck-15C")(0.5; T=300)
+        @test_throws ArgumentError RefractiveMaterial("main", "Ar", "Grace-liquid-90K")(0.5; T=80)
+        @test_throws ArgumentError NBK7(λ; T=300, p=1e5)  # TIE-19 fixes standard pressure
+        @test_throws ArgumentError NBK7(λ; p=1e5)
         CaF2 = RefractiveMaterial("specs", "CRYSTRAN-optical", "CaF2")  # type: constant
         @test properties(CaF2)[:thermal_dispersion][1][:type] == "constant"
         @test CaF2.thermal === nothing
@@ -708,6 +715,79 @@ end
         at(m, λ, T) = m(λ; T)
         @test allocated(at, NBK7, λ, 300.0) == 0
         @test allocated(at, NBK7, λ, 25u"°C") == 0
+    end
+
+    @testset "Gas temperature and pressure" begin
+        Ar = RefractiveMaterial("main", "Ar", "Peck-15C")
+        @test Ar.thermal == RefractiveIndex.IdealGas(288.15, 101325)
+        λ = 0.8
+        n0 = Ar(λ)
+
+        # Lorentz–Lorenz function scales with ideal-gas density p/T
+        L(n) = (n - 1) * (n + 1) / (n^2 + 2)
+        for (T, p) in [(250.0, 101325.0), (350.0, 5e4), (288.15, 2e6)]
+            @test L(Ar(λ; T, p)) ≈ L(n0) * (p / 101325) * (288.15 / T) rtol=1e-11
+        end
+        @test (Ar(λ; p=101.325) - 1) / (n0 - 1) ≈ 1e-3 rtol=1e-4  # n - 1 ∝ density to O(n - 1)
+        @test Ar(λ; p=0) ≈ 1 atol=1e-15  # vacuum
+
+        # Reference conditions and omitted keywords: the data value, unchanged
+        @test Ar(λ; T=288.15) === Ar(λ; p=101325) === Ar(λ; T=288.15, p=101325) === n0
+        @test Ar(λ; T=300) === Ar(λ; T=300, p=101325)
+        @test Ar(λ; p=2e5) === Ar(λ; T=288.15, p=2e5)
+        @test permittivity(Ar, λ; T=300, p=2e5) == complex(Ar(λ; T=300, p=2e5))^2
+
+        # Units: K or °C, Pa or any Unitful pressure, any wavelength input
+        @test Ar(λ; T=25u"°C", p=2u"bar") == Ar(λ; T=298.15, p=2e5)
+        @test Ar(λ; p=1u"atm") === n0
+        @test Ar(800u"nm"; p=760u"Torr") ≈ Ar(800, "nm"; p=101325) == n0
+        @test_throws Unitful.DimensionError Ar(λ; p=1u"m")
+        @test_throws ArgumentError Ar(λ; p=2im)
+
+        # Peck and Fisher 1964 measured Ar at 0 °C and 15 °C; scaling the 0 °C data to 15 °C
+        # reproduces the 15 °C data within 2e-4 of n - 1 (the non-ideal gas correction)
+        Ar0 = RefractiveMaterial("main", "Ar", "Peck-0C")
+        for λ in (0.5, 1.0, 2.0)
+            @test Ar0(λ; T=288.15) - 1 ≈ Ar(λ) - 1 rtol=2.5e-4
+        end
+        # Borzsonyi et al. 2008 data (0 °C, 1000 mbar) agrees at 15 °C, 1 atm
+        @test RefractiveMaterial("main", "Ar", "Borzsonyi")(λ; T=288.15, p=101325) - 1 ≈ n0 - 1 rtol=5e-4
+
+        # Gas pages across shelves and data types (formula 2, 5, 6, tabulated)
+        for key in [("main", "He", "Ermolov"), ("main", "Ar", "Larsen"), ("organic", "methane", "Loria"),
+                    ("other", "air", "Ciddor"), ("main", "Xe", "Borzsonyi")]
+            m = RefractiveMaterial(key...)
+            @test m.thermal isa RefractiveIndex.IdealGas
+            λm = midrange(λrange(m, :n))
+            @test 1 < m(λm) < m(λm; p=10u"bar") < m(λm; p=10u"bar", T=-50u"°C")
+        end
+
+        # Invalid states and the Lorentz–Lorenz pole
+        @test_throws DomainError Ar(λ; T=0)
+        @test_throws DomainError Ar(λ; T=-300u"°C")
+        @test_throws DomainError Ar(λ; p=-1)
+        @test_throws DomainError Ar(λ; p=1e12)
+        @test_throws DomainError Ar(0.3; p=2e5)  # the n data range still applies
+        @test Ar(0.3; p=2e5, extrapolate=true) > Ar(0.3; extrapolate=true)
+
+        # Custom gas data
+        gas = RefractiveMaterial(; n=([0.5, 1.0], [1.0003, 1.0002]),
+                                 conditions=Dict(:temperature => 273.15, :pressure => 101325))
+        @test gas.thermal == RefractiveIndex.IdealGas(273.15, 101325)
+        @test L(gas(0.5; p=2 * 101325)) ≈ 2L(1.0003) rtol=1e-12
+        _ideal_gas = RefractiveIndex._ideal_gas
+        @test _ideal_gas(Dict{Symbol, Any}(:temperature => 293)) === nothing
+        @test _ideal_gas(Dict{Symbol, Any}(:pressure => 101325)) === nothing
+        @test _ideal_gas(Dict{Symbol, Any}(:temperature => 293, :pressure => "1 atm")) === nothing
+        @test _ideal_gas(Dict{Symbol, Any}(:temperature => 293, :pressure => 0)) === nothing
+
+        # Type-stable and allocation-free
+        @test (@inferred Ar(λ; T=300.0, p=1e5)) isa Float64
+        @test (@inferred Ar(λ; p=2u"bar")) isa Float64
+        @test (@inferred permittivity(Ar, λ; T=300.0)) isa ComplexF64
+        at(m, λ, T, p) = m(λ; T, p)
+        @test allocated(at, Ar, λ, 300.0, 1e5) == 0
+        @test allocated(at, Ar, λ, 25u"°C", 2u"bar") == 0
     end
 
     @testset "Nonlinear refractive index (n2)" begin
