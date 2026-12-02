@@ -14,6 +14,7 @@ YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 Aqua = "0.8"
 Artifacts = "<0.0.1, 1"
 DelimitedFiles = "1.0"
+ForwardDiff = "0.10, 1"
 Logging = "<0.0.1, 1"
 PrecompileTools = "1.0"
 Test = "<0.0.1, 1"
@@ -23,8 +24,9 @@ julia = "1.10"
 
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Aqua", "Logging", "Test"]
+test = ["Aqua", "ForwardDiff", "Logging", "Test"]

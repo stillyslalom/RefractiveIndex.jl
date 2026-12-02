@@ -45,7 +45,7 @@ struct RefractiveMaterial
     id::NTuple{3, String}                       # (shelf, book, page), or ("", "", "")
     reference::String
     notes::String                               # NOTES (formerly COMMENTS)
-    n::Union{Nothing, Formula, LinearTable}
+    n::Union{Nothing, Formula{Float64}, LinearTable}
     k::Union{Nothing, LinearTable}
     nrange::Tuple{Float64, Float64}             # valid λ range of `n` in µm (NaN if absent)
     krange::Tuple{Float64, Float64}             # valid λ range of `k` in µm (NaN if absent)
@@ -287,6 +287,15 @@ end
 _µm(λ::Real) = Float64(λ)
 _µm(λ::AbstractQuantity) = _wavelength(λ)
 
+# Materials store `Formula{Float64}`; convert other floating-point coefficient types
+_float64_formula(f::Formula{Float64}) = f
+function _float64_formula(f::Formula{T}) where {T}
+    T <: AbstractFloat || throw(ArgumentError(
+        "RefractiveMaterial stores Float64 formula coefficients, got Formula{$T}. " *
+        "Build the formula from the fitted values, e.g. Formula(kind, coef(fit))."))
+    return Formula(f.kind, Float64[f.coefs[i] for i in 1:f.ncoefs])
+end
+
 _user_data(::Nothing, _) = nothing, NO_RANGE
 function _user_data(data, what)
     usage = what == "n" ? "n=(λ, n) or n=(formula, (λmin, λmax))" : "k=(λ, k)"
@@ -301,7 +310,7 @@ function _user_data(data, what)
         lo, hi = _µm(b[1]), _µm(b[2])
         isfinite(lo) && isfinite(hi) && 0 < lo <= hi || throw(ArgumentError(
             "Invalid formula wavelength range ($lo, $hi) µm"))
-        return a, (lo, hi)
+        return _float64_formula(a), (lo, hi)
     end
     a isa AbstractVector && b isa AbstractVector || throw(ArgumentError(
         "$what data must be given as $usage, got ($(typeof(a)), $(typeof(b)))"))

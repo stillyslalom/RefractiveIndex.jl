@@ -43,6 +43,11 @@
   `RefractiveMaterial(path)` loads a local `.yml`/`.yaml` file in the refractiveindex.info
   format. See the new *Custom materials* documentation page for examples including Cauchy
   and Sellmeier fits.
+- **Automatic differentiation through dispersion formulas**: `RefractiveIndex.Formula{T}`
+  takes its coefficient type from its input, so a formula built from ForwardDiff dual
+  numbers serves directly as a curve-fitting model, with exponent coefficients
+  differentiated too. Evaluation is generic in `λ`, so `ForwardDiff.derivative(m.n, λ)`
+  gives `dn/dλ`. Materials store `Formula{Float64}`, whose evaluation speed is unchanged.
 - **Nonlinear refractive index (`n₂`)**: `NonlinearMaterial(shelf, book, page)` and
   `NonlinearMaterial(url)` load entries from the [n₂ catalog](https://refractiveindex.info/n2)
   (`catalog-n2.yml`). Calling `m(λ)` returns `n₂` in m²/W via linear interpolation, with the

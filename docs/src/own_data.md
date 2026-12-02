@@ -72,21 +72,21 @@ maximum(abs, cauchy.(λ) .- n)
 ### Sellmeier fit (nonlinear least squares)
 
 A two-term Sellmeier model, `n² - 1 = B₁λ²/(λ² - C₁) + B₂λ²/(λ² - C₂)`, captures glass
-dispersion across the visible and near-IR much more accurately. Because the resonance poles
+dispersion across the visible and near-IR much more accurately. This is database formula 2
+(`n² - 1 = C₁ + C₂λ²/(λ² - C₃) + C₄λ²/(λ² - C₅)`) with `C₁ = 0`. Because the resonance poles
 `C₁` and `C₂` enter nonlinearly, we fit the parameters with
 [LsqFit.jl](https://github.com/JuliaNLSolvers/LsqFit.jl), starting from typical UV
-(`~0.1 µm`, `C₁ ≈ 0.01 µm²`) and IR (`~10 µm`, `C₂ ≈ 100 µm²`) poles:
+(`~0.1 µm`, `C₁ ≈ 0.01 µm²`) and IR (`~10 µm`, `C₂ ≈ 100 µm²`) poles. `Formula` accepts
+ForwardDiff dual numbers as coefficients, so it serves directly as the model and the fitted
+formula is exactly the one evaluated during the fit:
 
 ```@example own
 using LsqFit
 
-sellmeier(λ, p) = @. sqrt(1 + p[1] * λ^2 / (λ^2 - p[2]) + p[3] * λ^2 / (λ^2 - p[4]))
+sellmeier(λ, p) = RefractiveIndex.Formula(2, [0; p]).(λ)
 fit = curve_fit(sellmeier, λ, n, [1.0, 0.01, 1.0, 100.0])
 coef(fit)
 ```
-
-This corresponds to database formula 2 (`n² - 1 = C₁ + C₂λ²/(λ² - C₃) + C₄λ²/(λ² - C₅)`)
-with `C₁ = 0`:
 
 ```@example own
 fitted = RefractiveMaterial(; n=(RefractiveIndex.Formula(2, [0; coef(fit)]), extrema(λ)),

@@ -31,39 +31,53 @@ For example, `Formula(2, [0, B₁, C₁, B₂, C₂])` represents the two-term S
 `n² - 1 = B₁λ²/(λ² - C₁) + B₂λ²/(λ² - C₂)`, and `Formula(5, [A, B, -2, C, -4])` represents
 the Cauchy model `n = A + B/λ² + C/λ⁴`.
 
-Calling `f(λ::Float64)` evaluates the formula at `λ` (in µm) without bounds checking; pass
+Calling `f(λ)` evaluates the formula at `λ` (in µm) without bounds checking; pass
 `n=(f, (λmin, λmax))` to [`RefractiveMaterial`](@ref) to attach a valid wavelength interval.
+
+# Automatic differentiation
+
+`Formula{T}` takes its coefficient type `T` from `coefficients` (promoted to at least
+`Float64`), so a formula built from dual numbers propagates derivatives with respect to its
+coefficients. Use it directly as a curve-fitting model, e.g. with LsqFit.jl and ForwardDiff.jl:
+
+    sellmeier(λ, p) = RefractiveIndex.Formula(2, [0; p]).(λ)
+    fit = curve_fit(sellmeier, λ, n, p0)
+
+Exponent coefficients (formulas 3, 4 and 5) are differentiated too. Evaluation is also
+generic in `λ`, so `ForwardDiff.derivative(f, λ)` gives `dn/dλ`. `RefractiveMaterial` stores
+`Formula{Float64}`; build it from the fitted values, e.g. `Formula(2, [0; coef(fit)])`.
 
 # Implementation
 
-All nine formula types share a single concrete struct (`f.kind` and `f.coefs[1:f.ncoefs]`)
-so heterogeneous material collections remain type-stable. When exponents are integers within
-fixed tuple bounds, formulas 1–6 and 8 are compiled at construction into Horner polynomials
-in `x = λ^g` and `1/x` plus rational pole terms:
+All nine formula types share one struct (`f.kind` and `f.coefs[1:f.ncoefs]`), so
+`Formula{Float64}` is a single concrete type and heterogeneous material collections remain
+type-stable. For `Formula{Float64}` with integer exponents within fixed tuple bounds,
+formulas 1–6 and 8 are compiled at construction into Horner polynomials in `x = λ^g` and
+`1/x` plus rational pole terms:
 
     S(λ) = Σᵢ pos[i] xⁱ⁻¹ + Σᵢ neg[i] x⁻ⁱ + Σⱼ B[j] λ^pw[j] / (λ² - P[j])
 
 followed by the formula's output transform (`sqrt(S)`, identity, or Lorentz–Lorenz inversion
-for `Retro`). Formulas with non-integer exponents, formula 7, and formula 9 fall back to
-direct evaluation.
+for `Retro`). Formulas with non-integer exponents, formula 7, formula 9, and all formulas
+with non-`Float64` coefficients fall back to direct evaluation.
 """
-struct Formula
+struct Formula{T<:Real}
     kind::Int                         # formula number 1–9
     ncoefs::Int
-    coefs::NTuple{MAXC, Float64}      # zero-padded raw coefficients
+    coefs::NTuple{MAXC, T}            # zero-padded raw coefficients
     fast::Bool                        # true when compiled Horner representation is active
     g::Int
     npos::Int
     nneg::Int
-    pos::NTuple{MAXL + 1, Float64}    # coefficients of x^0 … x^MAXL
-    neg::NTuple{MAXL, Float64}        # coefficients of x^-1 … x^-MAXL
+    pos::NTuple{MAXL + 1, T}          # coefficients of x^0 … x^MAXL
+    neg::NTuple{MAXL, T}              # coefficients of x^-1 … x^-MAXL
     nres::Int
-    B::NTuple{MAXR, Float64}
-    P::NTuple{MAXR, Float64}
+    B::NTuple{MAXR, T}
+    P::NTuple{MAXR, T}
     pw::NTuple{MAXR, Int}
 end
 
-_pad(v, N) = ntuple(i -> i <= length(v) ? Float64(v[i]) : 0.0, N)
+_pad(v, N, ::Type{T}=Float64) where {T} = ntuple(i -> i <= length(v) ? T(v[i]) : zero(T), N)
 _padi(v, N) = ntuple(i -> i <= length(v) ? Int(v[i]) : 0, N)
 
 function Formula(kind::Integer, c::AbstractVector{<:Real})
@@ -71,6 +85,8 @@ function Formula(kind::Integer, c::AbstractVector{<:Real})
     1 <= kind <= 9 || throw(ArgumentError("Unknown dispersion formula $kind"))
     _valid_ncoefs(kind, N) && N <= MAXC ||
         throw(ArgumentError("Invalid formula $kind data: $N coefficients ($(join(c, ' ')))"))
+    T = float(mapreduce(typeof, promote_type, c; init=Float64))
+    T === Float64 || return _direct_formula(kind, convert(Vector{T}, c))
     c = Float64.(c)
     poly = Pair{Float64, Float64}[]      # λ exponent => coefficient
     res = NTuple{3, Float64}[]           # (B, P, numerator λ power)
@@ -129,6 +145,16 @@ function Formula(kind::Integer, c::AbstractVector{<:Real})
             length(res), _pad(first.(res), MAXR), _pad(getindex.(res, 2), MAXR), _padi(last.(res), MAXR))
 end
 
+# Build a formula with non-Float64 coefficients (e.g. ForwardDiff duals during a fit). It
+# skips the compiled form, so derivatives propagate through every coefficient, exponents
+# included.
+function _direct_formula(kind, c::Vector{T}) where {T}
+    z = ntuple(_ -> zero(T), MAXR)
+    return Formula{T}(kind, length(c), _pad(c, MAXC, T), false, 1, 0, 0,
+                      ntuple(_ -> zero(T), MAXL + 1), ntuple(_ -> zero(T), MAXL), 0, z, z,
+                      ntuple(_ -> 0, MAXR))
+end
+
 formula_name(f::Formula) = FORMULA_NAMES[f.kind]
 
 _valid_ncoefs(kind, N) =
@@ -138,15 +164,16 @@ _valid_ncoefs(kind, N) =
     kind == 8 ? N >= 4 :
     N >= 6  # formula 9
 
-@inline _ipow(λ, λ2, p) = p == 2 ? λ2 : p == 0 ? 1.0 : p == 1 ? λ : p == 4 ? λ2 * λ2 : Base.power_by_squaring(λ, p)
+@inline _ipow(λ, λ2, p) = p == 2 ? λ2 : p == 0 ? one(λ) : p == 1 ? λ : p == 4 ? λ2 * λ2 : Base.power_by_squaring(λ, p)
 
-@inline function _compiled(f::Formula, λ::Float64)
+# Generic in `λ` (Float64, or a dual number for dn/dλ); the coefficients are Float64
+@inline function _compiled(f::Formula{Float64}, λ::R) where {R<:Real}
     λ2 = λ * λ
-    s = @inbounds f.pos[1]
+    s = convert(R, @inbounds f.pos[1])
     if f.npos > 0 || f.nneg > 0
         x = f.g == 2 ? λ2 : f.g == 1 ? λ : Base.power_by_squaring(λ, f.g)
         @inbounds if f.npos > 0
-            p = 0.0
+            p = zero(R)
             for i in f.npos+1:-1:2
                 p = muladd(p, x, f.pos[i])
             end
@@ -154,7 +181,7 @@ _valid_ncoefs(kind, N) =
         end
         @inbounds if f.nneg > 0
             y = inv(x)
-            t = 0.0
+            t = zero(R)
             for i in f.nneg:-1:1
                 t = muladd(t, y, f.neg[i])
             end
@@ -169,8 +196,8 @@ _valid_ncoefs(kind, N) =
     return s
 end
 
-# Fallback evaluation directly from raw coefficients
-function _direct(f::Formula, λ::Float64)
+# Fallback evaluation directly from raw coefficients, generic in `λ` and the coefficient type
+function _direct(f::Formula, λ::Real)
     c, N = f.coefs, f.ncoefs
     k = f.kind
     if k in (1, 2)
@@ -214,8 +241,10 @@ function _direct(f::Formula, λ::Float64)
     end
 end
 
-function (f::Formula)(λ::Float64)
-    s = f.fast ? _compiled(f, λ) : _direct(f, λ)
+(f::Formula)(λ::Real) = _evaluate(f, float(λ))
+
+function _evaluate(f::Formula, λ::Real)
+    s = f isa Formula{Float64} && f.fast ? _compiled(f, λ) : _direct(f, λ)
     k = f.kind
     k in (5, 6, 7) && return s
     k == 8 && return sqrt((2s + 1) / (1 - s))

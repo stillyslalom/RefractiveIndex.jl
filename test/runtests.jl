@@ -3,6 +3,7 @@ using Test
 using Logging
 using Aqua
 using Unitful
+using ForwardDiff
 
 midrange((λmin, λmax)) = λmin + 0.5(λmax - λmin)
 
@@ -1013,6 +1014,13 @@ end
         @test_throws ArgumentError RefractiveIndex.Formula(2, [0, 1.0])     # even number of coefficients
         @test_throws ArgumentError RefractiveIndex.Formula(10, [1.0])
 
+        # Coefficient types: integers promote to Float64, other floats stay generic
+        @test RefractiveIndex.Formula(5, [1, 0, -2]) isa RefractiveIndex.Formula{Float64}
+        big = RefractiveIndex.Formula(2, BigFloat[0, 1.2696, 0.0089245, 0.051358, 7.0525])
+        @test big isa RefractiveIndex.Formula{BigFloat} && !big.fast
+        @test big(0.55) isa BigFloat && big(0.55) ≈ sellmeier(0.55)
+        @test RefractiveMaterial(; n=(big, (0.4, 1.0))).n isa RefractiveIndex.Formula{Float64}
+
         # Metadata and database-format thermal dispersion coefficients
         t = RefractiveMaterial(; n=(NBK7.n, λrange(NBK7, :n)), name="my N-BK7", reference="SCHOTT",
                                notes="melt 123", conditions=Dict("temperature" => 293),
@@ -1062,6 +1070,38 @@ end
         @test fit(0.55) == RefractiveMaterial(; n=(cauchy, (0.4, 1.0)))(0.55)
         @test conditions(fit)[:optical_component] == "e" && fit.reference == "Our measurements"
         @test_throws ArgumentError RefractiveMaterial(joinpath(dir, "missing.yml"))
+    end
+
+    @testset "Automatic differentiation" begin
+        Formula = RefractiveIndex.Formula
+        central(f, x, h=1e-6) = (f(x + h) - f(x - h)) / 2h
+
+        # Gradient with respect to Sellmeier coefficients, against central differences
+        p = [1.2696, 0.0089245, 0.051358, 7.0525]
+        sellmeier(p) = Formula(2, [0; p])(0.55)
+        g = ForwardDiff.gradient(sellmeier, p)
+        for i in eachindex(p)
+            @test g[i] ≈ central(x -> sellmeier(setindex!(copy(p), x, i)), p[i]) rtol=1e-6
+        end
+        @test Formula(2, [0; ForwardDiff.Dual.(p, 1.0)]) isa Formula{<:ForwardDiff.Dual}
+
+        # Exponents are differentiated: d/de (C₂ λ^e) = C₂ λ^e log λ
+        @test ForwardDiff.derivative(e -> Formula(5, [1.5, 0.004, e])(0.55), -2.0) ≈ 0.004 * 0.55^-2 * log(0.55)
+        @test ForwardDiff.derivative(e -> Formula(3, [2.3, 0.01, e])(0.55), 2.0) ≈
+              0.01 * 0.55^2 * log(0.55) / (2 * Formula(3, [2.3, 0.01, 2.0])(0.55))
+
+        # dn/dλ through compiled and direct database formulas. The reference difference is taken
+        # in BigFloat: dn/dλ of a gas (~1e-6 on n ≈ 1) is lost to cancellation in Float64.
+        bigcentral(f, x) = (h = big"1e-20"; Float64((f(big(x) + h) - f(big(x) - h)) / 2h))
+        for key in (("specs", "SCHOTT-optical", "N-BK7"), ("main", "Si", "Edwards"), ("main", "Ar", "Peck-15C"))
+            m = RefractiveMaterial(key...)
+            λ = sum(λrange(m, :n)) / 2
+            @test ForwardDiff.derivative(m.n, λ) ≈ bigcentral(m.n, λ) rtol=1e-12
+        end
+
+        # Materials store Float64 formulas
+        err = try RefractiveMaterial(; n=(Formula(2, [0; ForwardDiff.Dual.(p, 1.0)]), (0.4, 1.0))) catch e; e end
+        @test err isa ArgumentError && occursin("Float64", err.msg)
     end
 
     @testset "Optical components" begin
