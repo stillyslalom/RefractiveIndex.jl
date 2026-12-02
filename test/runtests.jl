@@ -6,6 +6,14 @@ using Unitful
 
 midrange((λmin, λmax)) = λmin + 0.5(λmax - λmin)
 
+# Bytes allocated by f(args...) after a first call. Measured in a function specialized on
+# f and the argument types: on Julia 1.10, `@allocated` inside a testset also counts the
+# boxed result of the call.
+function allocated(f::F, args::Vararg{Any, N}) where {F, N}
+    f(args...)
+    return @allocated f(args...)
+end
+
 function testRM(material, n_ref)
     n = material(midrange(λrange(material, :n)))
     # Compare only fractional parts
@@ -155,8 +163,7 @@ end
             @test (@inferred permittivity(m, λ)) isa ComplexF64
         end
         stack(ms, λ) = sum(m -> m(λ; extrapolate=true), ms)
-        stack(mats, 3.0)
-        @test (@allocated stack(mats, 3.0)) == 0
+        @test allocated(stack, mats, 3.0) == 0
     end
 
     @testset "Formula evaluation" begin
@@ -429,10 +436,9 @@ end
         end
         stack(ms, x) = sum(m -> m(x; extrapolate=true), ms)
         stacks(ms, x, u) = sum(m -> m(x, u; extrapolate=true), ms)
-        stack(mats2, 2.0u"eV"); stack(mats2, 500.0u"THz"); stacks(mats2, 2.0, "eV")
-        @test (@allocated stack(mats2, 2.0u"eV")) == 0
-        @test (@allocated stack(mats2, 500.0u"THz")) == 0
-        @test (@allocated stacks(mats2, 2.0, "eV")) == 0
+        @test allocated(stack, mats2, 2.0u"eV") == 0
+        @test allocated(stack, mats2, 500.0u"THz") == 0
+        @test allocated(stacks, mats2, 2.0, "eV") == 0
 
         # Uncached spectral unit strings from several threads at once
         units = ["zJ", "MHz", "m^-1", "μm^-1", "kHz", "μeV", "eV", "cm-1", "nm"]
@@ -636,9 +642,8 @@ end
         @test (@inferred NBK7(λ; T=25u"°C")) isa Float64
         @test (@inferred permittivity(NBK7, λ; T=300)) isa ComplexF64
         at(m, λ, T) = m(λ; T)
-        at(NBK7, λ, 300.0); at(NBK7, λ, 25u"°C")
-        @test (@allocated at(NBK7, λ, 300.0)) == 0
-        @test (@allocated at(NBK7, λ, 25u"°C")) == 0
+        @test allocated(at, NBK7, λ, 300.0) == 0
+        @test allocated(at, NBK7, λ, 25u"°C") == 0
     end
 
     @testset "Nonlinear refractive index (n2)" begin
@@ -671,8 +676,7 @@ end
         n2sum(ms, λ) = sum(m -> m(λ; extrapolate=true), ms)
         ms = [SiO2, NonlinearMaterial("main", "SiO2", "Adair")]
         @test eltype(ms) === NonlinearMaterial
-        n2sum(ms, 0.8)
-        @test (@allocated n2sum(ms, 0.8)) == 0
+        @test allocated(n2sum, ms, 0.8) == 0
 
         # Outside the data: a DomainError, or the end values with extrapolate=true
         @test_throws DomainError SiO2(2.0)
