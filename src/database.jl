@@ -40,7 +40,7 @@ end
 Load a local copy of the [refractiveindex.info database](https://github.com/polyanskiy/refractiveindex.info-database)
 from its `database/` directory (containing `catalog-nk.yml` and `data/`). Pass the resulting
 object via `database=db` to [`RefractiveMaterial`](@ref), [`NonlinearMaterial`](@ref),
-or [`RefractiveIndex.search`](@ref) in place
+[`RefractiveIndex.search`](@ref), or [`RefractiveIndex.optical_components`](@ref) in place
 of [`RefractiveIndex.default_database()`](@ref).
 
 `keys(db)` and `length(db)` iterate and count `(shelf, book, page)` entries in the `n,k`

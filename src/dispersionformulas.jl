@@ -9,18 +9,43 @@ const MAXR = 8   # max rational resonance terms
 const MAXL = 8   # max degree in x = λ^g or 1/x for Horner evaluation
 
 """
-    Formula
+    RefractiveIndex.Formula(kind, coefficients)
 
-A refractiveindex.info dispersion formula (types 1–9, see `FORMULA_NAMES`); `f.kind` is the
-formula number and `f.coefs[1:f.ncoefs]` its coefficients. All formulas share this one
-concrete type, so collections of materials are type-stable. At construction, formulas 1–6 and 8
-are compiled into a common form
+Construct one of the nine [refractiveindex.info dispersion formulas](https://refractiveindex.info/database/doc/Dispersion%20formulas.pdf)
+(`kind` in `1:9`) from its coefficient vector `[C₁, C₂, …]` (at most 17 coefficients, with
+`λ` in µm):
 
-    S(λ) = Σᵢ pos[i] xⁱ⁻¹ + Σᵢ neg[i] x⁻ⁱ + Σⱼ B[j] λ^pw[j] / (λ² - P[j]),   x = λ^g
+| kind | name                 | formula                                                             | coefficients         |
+|:-----|:---------------------|:--------------------------------------------------------------------|:---------------------|
+| 1    | Sellmeier            | n² - 1 = C₁ + Σ C₂ᵢ λ² / (λ² - C₂ᵢ₊₁²)                              | odd number           |
+| 2    | Sellmeier-2          | n² - 1 = C₁ + Σ C₂ᵢ λ² / (λ² - C₂ᵢ₊₁)                               | odd number           |
+| 3    | Polynomial           | n² = C₁ + Σ C₂ᵢ λ^C₂ᵢ₊₁                                             | odd number           |
+| 4    | RefractiveIndex.INFO | n² = C₁ + Σᵢ₌₂,₆ Cᵢ λ^Cᵢ₊₁ / (λ² - Cᵢ₊₂^Cᵢ₊₃) + Σᵢ₌₁₀,₁₂,… Cᵢ λ^Cᵢ₊₁ | 1, 5, or odd ≥ 9     |
+| 5    | Cauchy               | n = C₁ + Σ C₂ᵢ λ^C₂ᵢ₊₁                                              | odd number           |
+| 6    | Gases                | n - 1 = C₁ + Σ C₂ᵢ / (C₂ᵢ₊₁ - λ⁻²)                                  | odd number           |
+| 7    | Herzberger           | n = C₁ + C₂ L + C₃ L² + C₄ λ² + C₅ λ⁴ + …, L = 1/(λ² - 0.028)       | ≥ 3                  |
+| 8    | Retro                | (n² - 1)/(n² + 2) = C₁ + C₂ λ² / (λ² - C₃) + C₄ λ²                  | 4                    |
+| 9    | Exotic               | n² = C₁ + C₂ / (λ² - C₃) + C₄ (λ - C₅) / ((λ - C₅)² + C₆)           | 6                    |
 
-evaluated with Horner's rule, followed by a formula-specific output step (`sqrt(S)` for n²
-formulas, `S` for n formulas, the Retro transform). Formulas whose exponents are not
-integers, or exceed the fixed sizes, are evaluated directly from their coefficients.
+For example, `Formula(2, [0, B₁, C₁, B₂, C₂])` represents the two-term Sellmeier model
+`n² - 1 = B₁λ²/(λ² - C₁) + B₂λ²/(λ² - C₂)`, and `Formula(5, [A, B, -2, C, -4])` represents
+the Cauchy model `n = A + B/λ² + C/λ⁴`.
+
+Calling `f(λ::Float64)` evaluates the formula at `λ` (in µm) without bounds checking; pass
+`n=(f, (λmin, λmax))` to [`RefractiveMaterial`](@ref) to attach a valid wavelength interval.
+
+# Implementation
+
+All nine formula types share a single concrete struct (`f.kind` and `f.coefs[1:f.ncoefs]`)
+so heterogeneous material collections remain type-stable. When exponents are integers within
+fixed tuple bounds, formulas 1–6 and 8 are compiled at construction into Horner polynomials
+in `x = λ^g` and `1/x` plus rational pole terms:
+
+    S(λ) = Σᵢ pos[i] xⁱ⁻¹ + Σᵢ neg[i] x⁻ⁱ + Σⱼ B[j] λ^pw[j] / (λ² - P[j])
+
+followed by the formula's output transform (`sqrt(S)`, identity, or Lorentz–Lorenz inversion
+for `Retro`). Formulas with non-integer exponents, formula 7, and formula 9 fall back to
+direct evaluation.
 """
 struct Formula
     kind::Int                         # formula number 1–9

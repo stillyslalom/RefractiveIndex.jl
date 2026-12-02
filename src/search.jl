@@ -4,7 +4,8 @@
     RefractiveIndex.PageMatch
 
 Catalog search result returned by [`RefractiveIndex.search`](@ref). Pass directly to
-`RefractiveMaterial(match)` to load the corresponding entry.
+`RefractiveMaterial(match)` or `RefractiveIndex.optical_components(match)` to load the
+corresponding entry.
 
 Fields: `id` (`(shelf, book, page)`), `name` (catalog page title), `bookname`, `divider`
 (section heading within the book, or `""`), and `database`.

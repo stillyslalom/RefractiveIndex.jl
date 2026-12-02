@@ -1,3 +1,4 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+LsqFit = "2fda8390-95c7-5789-9bda-21331edee243"
 RefractiveIndex = "97a43521-7681-4ec2-835f-5b8ab7e7617e"

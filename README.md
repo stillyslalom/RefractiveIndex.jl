@@ -108,6 +108,35 @@ Dict{Symbol, Any} with 2 entries:
 ```
 All available n₂ entries are listed in `keys(RefractiveIndex.default_database().n2)`.
 
+For anisotropic crystals, the database stores each polarization component or principal axis as a separate entry. `RefractiveIndex.optical_components` loads the full set of components as a `NamedTuple` given any single component:
+```julia
+julia> LiNbO3 = RefractiveIndex.optical_components("main", "LiNbO3", "Zelmon-e")
+(o = RefractiveMaterial("main", "LiNbO3", "Zelmon-o"), e = RefractiveMaterial("main", "LiNbO3", "Zelmon-e"))
+
+julia> LiNbO3.o(1.064), LiNbO3.e(1.064)
+(2.232105615040773, 2.1555364752263153)
+
+julia> keys(RefractiveIndex.optical_components("main", "KTiOPO4", "Kato-α"))
+(:alpha, :beta, :gamma)
+```
+
+Custom materials can be constructed from tabulated measurements, dispersion formulas, or local YAML files in the refractiveindex.info format. Because `RefractiveMaterial` is a single concrete type, custom and catalog materials can be combined in type-stable collections without performance overhead. See [Custom materials](https://stillyslalom.github.io/RefractiveIndex.jl/dev/own_data/) in the documentation for details and curve-fitting examples:
+```julia
+julia> sample = RefractiveMaterial(; n=([0.4047, 0.5876, 1.014], [1.53024, 1.51680, 1.50731]), name="glass sample")
+glass sample
+  n: tabulated, 0.4047–1.014 µm
+  k: none
+
+julia> sellmeier = RefractiveIndex.Formula(2, [0, 1.2696, 0.0089245, 0.051358, 7.0525]);  # database formula 2
+
+julia> fitted = RefractiveMaterial(; n=(sellmeier, (0.4047, 1.014)), name="glass sample (Sellmeier fit)");
+
+julia> fitted(0.55)
+1.5185168410579333
+
+julia> RefractiveMaterial("measurements/glass-sample.yml")  # local YAML file in database format
+```
+
 ### How to cite
 If you use RefractiveIndex.jl in published work, please cite both this package (see [CITATION.cff](CITATION.cff)) and the refractiveindex.info database paper, and note the database version (`RefractiveIndex.DB_VERSION`):
 

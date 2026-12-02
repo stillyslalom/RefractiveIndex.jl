@@ -37,6 +37,12 @@
 
 ### New features
 
+- **Custom materials and local YAML files**: `RefractiveMaterial(; n, k, name, reference,
+  notes, conditions, properties)` constructs a material from `(λ, val)` vectors or a
+  `(RefractiveIndex.Formula(kind, coefficients), (λmin, λmax))` dispersion model.
+  `RefractiveMaterial(path)` loads a local `.yml`/`.yaml` file in the refractiveindex.info
+  format. See the new *Custom materials* documentation page for examples including Cauchy
+  and Sellmeier fits.
 - **Nonlinear refractive index (`n₂`)**: `NonlinearMaterial(shelf, book, page)` and
   `NonlinearMaterial(url)` load entries from the [n₂ catalog](https://refractiveindex.info/n2)
   (`catalog-n2.yml`). Calling `m(λ)` returns `n₂` in m²/W via linear interpolation, with the
@@ -47,6 +53,14 @@
   material aliases (so `"sapphire"` matches `main/Al2O3`). Results can be filtered by
   available data (`quantity=:n`, `:k`, or `:nk`) and wavelength or interval coverage (`λ`),
   returning a `Vector{RefractiveIndex.PageMatch}` loadable via `RefractiveMaterial(match)`.
+- **Anisotropic crystal components**: `RefractiveIndex.optical_components` loads all
+  polarization components or principal axes of an anisotropic dataset as a `NamedTuple`
+  (e.g. `(o = ..., e = ...)` for uniaxial crystals or `(alpha = ..., beta = ..., gamma = ...)`
+  for biaxial crystals) given any single component page, URL, or `PageMatch`. Siblings are
+  matched by page ID or data file name, so pages with inconsistent catalog IDs still pair
+  (5PCH `Wu-30.4-o` with `Wu-30.4C-e`).
+  `conditions(m)[:optical_component]` provides a consistent component key across both
+  released (`direction`) and upstream `develop` (`optical_component`) schemas.
 - **Temperature-dependent dispersion**: `m(λ; T)`, `dispersion(m, λ; T)`, and
   `permittivity(m, λ; T)` evaluate `n` at temperature `T` (in K or any Unitful temperature)
   for catalog glasses with SCHOTT `formula A` thermal dispersion constants (`m.thermal`).

@@ -20,10 +20,11 @@ include("material.jl")
 include("units.jl")
 include("nonlinear.jl")
 include("search.jl")
+include("components.jl")
 
 # Public API left unexported to avoid name collisions
 @static if VERSION >= v"1.11.0-DEV.469"
-    eval(Meta.parse("public search, PageMatch"))
+    eval(Meta.parse("public search, PageMatch, optical_components, Formula"))
 end
 
 # Legacy alias for the bundled n,k catalog index (same keys as `default_database()`)

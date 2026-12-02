@@ -966,6 +966,176 @@ end
         end
     end
 
+    @testset "Custom materials" begin
+        λ = [0.4047, 0.4861, 0.5876, 0.6563, 0.8521, 1.014]
+        n = [1.53024, 1.52238, 1.51680, 1.51432, 1.50980, 1.50731]
+        m = RefractiveMaterial(; n=(λ, n), name="sample")
+        @test m.n isa RefractiveIndex.LinearTable && m.k === nothing
+        @test m.id == ("", "", "") && m.name == "sample"
+        @test λrange(m) == (0.4047, 1.014)
+        @test m(0.5876) == 1.51680
+        @test m(0.55) ≈ 1.52238 + (1.51680 - 1.52238) * (0.55 - 0.4861) / (0.5876 - 0.4861)
+        @test m(550u"nm") == m(550, "nm") == m(0.55)
+        @test_throws DomainError m(1.55)
+        @test m(1.55; extrapolate=true) == 1.50731
+        @test sprint(show, m) == "RefractiveMaterial(<sample>)"
+        @test sprint(show, MIME"text/plain"(), m) == "sample\n  n: tabulated, 0.4047–1.014 µm\n  k: none"
+        @test eltype([m, RefractiveMaterial("main", "Ar", "Peck-15C")]) === RefractiveMaterial
+        @test RefractiveMaterial(; n=(λ, n)).name == "custom material"
+
+        # Unsorted wavelengths, Unitful lengths and photon energies, repeated wavelengths
+        @test RefractiveMaterial(; n=(reverse(λ), reverse(n))).n.x == λ
+        @test RefractiveMaterial(; n=(λ .* 1000u"nm", n))(0.55) ≈ m(0.55)
+        E = RefractiveIndex.HC_EV_UM ./ λ .* u"eV"
+        @test RefractiveMaterial(; n=(E, n)).n.x ≈ λ
+        @test RefractiveMaterial(; n=([0.5, 0.6, 0.6, 0.7], [1.5, 1.4, 1.6, 1.45]))(0.6) ≈ 1.5
+        @test RefractiveMaterial(; n=([0.5], [1.5]))(0.5) == 1.5
+
+        # n and k with different ranges; k only
+        nk = RefractiveMaterial(; n=(λ, n), k=([0.3, 2.0], [1e-6, 1e-5]))
+        @test λrange(nk, :k) == (0.3, 2.0) && λrange(nk) == λrange(nk, :n) == (0.4047, 1.014)
+        @test extinction(nk, 0.3) == 1e-6
+        @test permittivity(nk, 0.5876) == complex(1.51680, extinction(nk, 0.5876))^2
+        konly = RefractiveMaterial(; k=([1.0, 2.0], [0.1, 0.2]))
+        @test konly.n === nothing && extinction(konly, 1.5) ≈ 0.15
+        @test_throws ArgumentError konly(1.5)
+
+        # Formulas
+        NBK7 = RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7")
+        f = RefractiveMaterial(; n=(NBK7.n, λrange(NBK7, :n)))
+        @test f(0.5876) == NBK7(0.5876)
+        @test_throws DomainError f(3.0)
+        @test RefractiveMaterial(; n=(NBK7.n, (300u"nm", 2.5u"μm"))).nrange == (0.3, 2.5)
+        cauchy = RefractiveIndex.Formula(5, [1.5046, 0.00420, -2])
+        @test RefractiveMaterial(; n=(cauchy, (0.4, 1.0)))(0.55) ≈ 1.5046 + 0.0042 / 0.55^2
+        sellmeier = RefractiveIndex.Formula(2, [0, 1.2696, 0.0089245, 0.051358, 7.0525])
+        @test sellmeier(0.55) ≈ sqrt(1 + 1.2696 * 0.55^2 / (0.55^2 - 0.0089245) + 0.051358 * 0.55^2 / (0.55^2 - 7.0525))
+        @test_throws ArgumentError RefractiveIndex.Formula(2, [0, 1.0])     # even number of coefficients
+        @test_throws ArgumentError RefractiveIndex.Formula(10, [1.0])
+
+        # Metadata and database-format thermal dispersion coefficients
+        t = RefractiveMaterial(; n=(NBK7.n, λrange(NBK7, :n)), name="my N-BK7", reference="SCHOTT",
+                               notes="melt 123", conditions=Dict("temperature" => 293),
+                               properties=properties(NBK7))
+        @test conditions(t) == Dict{Symbol, Any}(:temperature => 293)
+        @test properties(t)[:nd] == properties(NBK7)[:nd]
+        @test t.thermal == NBK7.thermal
+        @test t(0.58756; T=333.15) == NBK7(0.58756; T=333.15)
+        @test occursin("Reference: SCHOTT\nNotes: melt 123", sprint(showmetadata, t))
+        @test conditions(RefractiveMaterial(; n=(λ, n), conditions=Dict(:direction => "o")))[:optical_component] == "o"
+
+        # Invalid data
+        @test_throws ArgumentError RefractiveMaterial()
+        @test_throws ArgumentError RefractiveMaterial(; n=λ)
+        @test_throws ArgumentError RefractiveMaterial(; n=(λ, n, n))
+        @test_throws ArgumentError RefractiveMaterial(; n=(λ, n[1:end-1]))
+        @test_throws ArgumentError RefractiveMaterial(; n=(Float64[], Float64[]))
+        @test_throws ArgumentError RefractiveMaterial(; n=(-λ, n))
+        @test_throws ArgumentError RefractiveMaterial(; n=(λ, fill(NaN, length(λ))))
+        @test_throws ArgumentError RefractiveMaterial(; n=(cauchy, 0.5))
+        @test_throws ArgumentError RefractiveMaterial(; n=(cauchy, (1.0, 0.5)))
+        @test_throws ArgumentError RefractiveMaterial(; k=(cauchy, (0.4, 1.0)))
+        @test_throws ArgumentError RefractiveMaterial(; n=(λ, n .* u"m"))     # values with units
+
+        # Database-format YAML files
+        db = RefractiveIndex.default_database()
+        page = joinpath(db.root, "data", db.nk[("main", "SiO", "Hass")].path)
+        dir = mktempdir()
+        for name in ("Hass.yml", "Hass.YAML")
+            cp(page, joinpath(dir, name))
+            SiO = RefractiveMaterial(joinpath(dir, name))
+            @test SiO.name == "Hass" && SiO.id == ("", "", "")
+            @test SiO(0.6) == RefractiveMaterial("main", "SiO", "Hass")(0.6)
+            @test extinction(SiO, 0.6) == 0.001
+        end
+        write(joinpath(dir, "fit.yml"), """
+            REFERENCES: Our measurements
+            CONDITIONS:
+                temperature: 293
+                optical_component: e
+            DATA:
+              - type: formula 5
+                wavelength_range: 0.4 1.0
+                coefficients: 1.5046 0.0042 -2
+            """)
+        fit = RefractiveMaterial(joinpath(dir, "fit.yml"))
+        @test fit(0.55) == RefractiveMaterial(; n=(cauchy, (0.4, 1.0)))(0.55)
+        @test conditions(fit)[:optical_component] == "e" && fit.reference == "Our measurements"
+        @test_throws ArgumentError RefractiveMaterial(joinpath(dir, "missing.yml"))
+    end
+
+    @testset "Optical components" begin
+        components = RefractiveIndex.optical_components
+        ids(c) = map(m -> m.id[3], c)
+
+        LiNbO3 = components("main", "LiNbO3", "Zelmon-e")
+        @test LiNbO3 isa NamedTuple{(:o, :e), Tuple{RefractiveMaterial, RefractiveMaterial}}
+        @test ids(LiNbO3) == (o = "Zelmon-o", e = "Zelmon-e")
+        @test ids(components("main", "LiNbO3", "Zelmon-o")) == ids(LiNbO3)
+        @test LiNbO3.o(1.064) == RefractiveMaterial("main", "LiNbO3", "Zelmon-o")(1.064)
+        @test conditions(LiNbO3.o)[:optical_component] == conditions(LiNbO3.o)[:direction] == "o"
+
+        # Biaxial: alpha/beta/gamma labels with Greek tokens in page IDs
+        @test ids(components("main", "KTiOPO4", "Kato-β")) == (alpha = "Kato-α", beta = "Kato-β", gamma = "Kato-γ")
+        # Infix component token; other temperatures in the book are excluded
+        @test ids(components("main", "YVO4", "Shi-e-80C")) == (o = "Shi-o-80C", e = "Shi-e-80C")
+        # Unlabeled pages fall back to -o/-e ID tokens
+        @test !haskey(conditions(RefractiveMaterial("main", "SiO2", "Radhakrishnan-o")), :optical_component)
+        @test ids(components("main", "SiO2", "Radhakrishnan-o")) == (o = "Radhakrishnan-o", e = "Radhakrishnan-e")
+
+        # Each override must still disagree with upstream. Drop it once upstream is fixed.
+        for (key, label) in RefractiveIndex.COMPONENT_LABEL_FIXES
+            @test string(conditions(RefractiveMaterial(key...))[:optical_component]) != label
+        end
+        MgLiTaO3 = components("other", "Mg-LiTaO3", "Moutzouris-e")
+        @test ids(MgLiTaO3) == (o = "Moutzouris-o", e = "Moutzouris-e")
+        @test MgLiTaO3.o(0.45) < MgLiTaO3.e(0.45)
+
+        # Match on data file names when catalog IDs disagree (Wu-30.4-o is stored as Wu-30.4C-o.yml)
+        @test ids(components("other", "5PCH", "Wu-30.4-o")) == (o = "Wu-30.4-o", e = "Wu-30.4C-e")
+        @test ids(components("other", "5PCH", "Wu-30.4C-e")) == (o = "Wu-30.4-o", e = "Wu-30.4C-e")
+        @test ids(components("other", "5PCH", "Wu-25.0C-o")) == (o = "Wu-25.0C-o", e = "Wu-25.0C-e")
+
+        # URL and PageMatch methods
+        @test ids(components("https://refractiveindex.info/?shelf=main&book=LiNbO3&page=Zelmon-o")) == ids(LiNbO3)
+        @test ids(components(first(RefractiveIndex.search("Zelmon"; book="LiNbO3")))) == ids(LiNbO3)
+
+        # Isotropic page, single-component page, unknown page
+        @test_throws ArgumentError components("main", "Ar", "Peck-15C")
+        err = try components("main", "Al2O3", "Malitson") catch e; e end
+        @test err isa ArgumentError && occursin("Malitson-e, Malitson-o", err.msg)
+        @test_throws ArgumentError components("other", "MgO-LiNbO3", "Gayer-1-e")
+        @test_throws KeyError with_logger(() -> components("main", "LiNbO3", "Zelmon-x"), NullLogger())
+        # Skip siblings that fail to load, with a warning
+        logs, err = Test.collect_test_logs(min_level=Logging.Warn) do
+            try components("main", "AgGaSe2", "Boyd-e") catch e; e end
+        end
+        @test err isa ArgumentError && any(l -> occursin("Boyd-o", l.message), logs)
+
+        # Group every labeled page of the bundled database. Expected failures are
+        # single-component datasets and pages whose sibling fails to load.
+        single = Set([
+            ("3d", "crystals", "sapphire"), ("main", "Al2O3", "Malitson"), ("main", "BN", "Lee"),
+            ("main", "GaN", "Kawashima"), ("main", "GaN", "Lin-wurtzite"), ("main", "MoS2", "Islam-1L"),
+            ("main", "MoS2", "Islam-fewL"), ("other", "MgO-LiNbO3", "Gayer-1-e"),
+            ("main", "AgGaSe2", "Boyd-e"),  # Boyd-o fails to load
+        ])
+        failed, ngroups = Set{NTuple{3, String}}(), Set()
+        with_logger(NullLogger()) do
+            for key in keys(RefractiveIndex.default_database())
+                m = try RefractiveMaterial(key...) catch; continue end
+                RefractiveIndex._component(m) === nothing && continue
+                try
+                    push!(ngroups, sort!([m.id for m in components(key...)]))
+                catch e
+                    e isa ArgumentError ? push!(failed, key) : rethrow()
+                end
+            end
+        end
+        @test failed == single
+        @test length(ngroups) == 197
+    end
+
     @testset "Unit parsing" begin
         MgLiTaO3 = RefractiveMaterial("other", "Mg-LiTaO3", "Moutzouris-o")
         @test MgLiTaO3(450e-9, "m") ≈ 2.2373000025056826

@@ -36,6 +36,8 @@
             exercise(RefractiveMaterial("specs", "SCHOTT-optical", "N-BK7"))    # thermal dispersion
             exercise(RefractiveMaterial("https://refractiveindex.info/?shelf=main&book=MgAl2O4&page=Tropf"))
             exercise_n2(NonlinearMaterial("main", "SiO2", "Milam"))             # n2 catalog
+            exercise(RefractiveMaterial(; n=([0.5, 0.6], [1.5, 1.49]), k=([0.5, 0.6], [0.0, 1e-6])))
+            optical_components("main", "LiNbO3", "Zelmon-o")
             show(stdout, MIME"text/plain"(), search("Peck"; book="Ar", λ=0.5))
         end
         empty!(SEARCH_INDEXES)  # rebuilt lazily at runtime from the active artifact path

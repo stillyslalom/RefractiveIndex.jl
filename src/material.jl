@@ -158,7 +158,7 @@ function _load_material(path, name, id=("", "", ""))
     # Upstream `develop` renamed `COMMENTS` to `NOTES`
     notes = haskey(yaml, :NOTES) ? _text(yaml, :NOTES) : _text(yaml, :COMMENTS)
     # Merge legacy `SPECS` with `CONDITIONS` (giving precedence to `CONDITIONS`)
-    conditions = merge(_block(yaml, :SPECS), _block(yaml, :CONDITIONS))
+    conditions = _normalize_conditions!(merge(_block(yaml, :SPECS), _block(yaml, :CONDITIONS)))
     props = _block(yaml, :PROPERTIES)
     data = Dict{Symbol, Any}[Dict{Symbol, Any}(d) for d in something(get(yaml, :DATA, nothing), [])]
     n, nrange, k, krange = try
@@ -170,11 +170,26 @@ function _load_material(path, name, id=("", "", ""))
     return RefractiveMaterial(name, id, reference, notes, n, k, nrange, krange, thermal, conditions, props, data)
 end
 
+# Upstream `develop` renamed `direction` to `optical_component` in `CONDITIONS`; expose
+# `:optical_component` consistently while preserving `:direction` when present.
+function _normalize_conditions!(conditions::Dict{Symbol, Any})
+    if !haskey(conditions, :optical_component) && haskey(conditions, :direction)
+        conditions[:optical_component] = conditions[:direction]
+    end
+    return conditions
+end
+
 """
     RefractiveMaterial(url::String; database=RefractiveIndex.default_database())
+    RefractiveMaterial(file::String)
 
 Extract `(shelf, book, page)` from a refractiveindex.info URL and load the corresponding
 entry from the local database (no internet connection required).
+
+Alternatively, if the argument is a local `.yml` or `.yaml` path, load that file directly
+using the [refractiveindex.info YAML schema](https://github.com/polyanskiy/refractiveindex.info-database)
+(`REFERENCES`, `NOTES`, `CONDITIONS`, `PROPERTIES`, and `DATA`), setting `m.name` from the
+filename stem.
 
 !!! warning
     The refractiveindex.info website may include entries added since the bundled database
@@ -191,6 +206,16 @@ Ar (Peck and Fisher 1964: n 0.47–2.06 µm; 15 °C)
 ```
 """
 function RefractiveMaterial(url::String; database::Database=default_database())
+    if _is_data_file(url)
+        isfile(url) || throw(ArgumentError("No such file: $url"))
+        return _load_material(url, first(splitext(basename(url))))
+    end
+    return RefractiveMaterial(_url_id(url)...; database)
+end
+
+_is_data_file(s::AbstractString) = !occursin("://", s) && occursin(r"\.ya?ml$"i, s)
+
+function _url_id(url::AbstractString)
     _url_path(url) == "n2" && throw(ArgumentError(
         "$url is an n2 (nonlinear refractive index) URL; load it with NonlinearMaterial(url)."))
     query = _query_params(url)
@@ -198,7 +223,100 @@ function RefractiveMaterial(url::String; database::Database=default_database())
     isempty(absent) || throw(ArgumentError(
         "Invalid refractiveindex.info URL (missing $(join(absent, ", "))): $url. " *
         "Expected e.g. https://refractiveindex.info/?shelf=main&book=Ar&page=Peck-15C"))
-    RefractiveMaterial(query["shelf"], query["book"], query["page"]; database)
+    return query["shelf"], query["book"], query["page"]
+end
+
+## Custom materials
+
+"""
+    RefractiveMaterial(; n=nothing, k=nothing, name="custom material", reference="",
+                       notes="", conditions=Dict(), properties=Dict())
+
+Construct a `RefractiveMaterial` from user-supplied dispersion or extinction data:
+
+- `n`: refractive index as `(λ, n)` vectors for linear interpolation, or
+  `(formula, (λmin, λmax))` where `formula` is a [`RefractiveIndex.Formula`](@ref).
+- `k`: extinction coefficient as `(λ, k)` vectors for linear interpolation.
+
+At least one of `n` or `k` must be provided. Wavelengths may be numbers in µm or Unitful
+quantities (lengths, photon energies, frequencies, or wavenumbers). Tabulated inputs are
+sorted by wavelength automatically, averaging duplicate wavelengths.
+
+`conditions` (e.g. `:temperature` in K) and `properties` populate [`conditions`](@ref) and
+[`properties`](@ref). Supplying SCHOTT `formula A` constants under
+`properties[:thermal_dispersion]` alongside `conditions[:temperature]` enables temperature
+evaluation via `T` in [`dispersion`](@ref).
+
+See [Custom materials](@ref) for details and curve-fitting examples.
+
+# Examples
+```julia-repl
+julia> λ = [0.4047, 0.4861, 0.5876, 0.6563, 0.8521, 1.014];  # µm
+
+julia> n = [1.53024, 1.52238, 1.51680, 1.51432, 1.50980, 1.50731];
+
+julia> sample = RefractiveMaterial(; n=(λ, n), name="glass sample")
+glass sample
+  n: tabulated, 0.4047–1.014 µm
+  k: none
+
+julia> sample(0.55)
+1.5188670738916257
+
+julia> cauchy = RefractiveIndex.Formula(5, [1.5046, 0.00420, -2]);  # n = C₁ + C₂ λ⁻²
+
+julia> RefractiveMaterial(; n=(cauchy, (0.4, 1.0)), name="fit")(0.55)
+1.5184842975206612
+```
+"""
+function RefractiveMaterial(; n=nothing, k=nothing, name::AbstractString="custom material",
+                            reference::AbstractString="", notes::AbstractString="",
+                            conditions::AbstractDict=Dict{Symbol, Any}(),
+                            properties::AbstractDict=Dict{Symbol, Any}())
+    ndata, nrange = _user_data(n, "n")
+    kdata, krange = _user_data(k, "k")
+    ndata === nothing && kdata === nothing && throw(ArgumentError(
+        "Provide `n`, `k`, or both, e.g. RefractiveMaterial(; n=(λ, n), k=(λ, k))"))
+    conds = _normalize_conditions!(Dict{Symbol, Any}(Symbol(key) => v for (key, v) in conditions))
+    props = Dict{Symbol, Any}(Symbol(key) => v for (key, v) in properties)
+    return RefractiveMaterial(String(name), ("", "", ""), String(reference), String(notes),
+                              ndata, kdata, nrange, krange, _thermal(props, conds), conds, props,
+                              Dict{Symbol, Any}[])
+end
+
+_µm(λ::Real) = Float64(λ)
+_µm(λ::AbstractQuantity) = _wavelength(λ)
+
+_user_data(::Nothing, _) = nothing, NO_RANGE
+function _user_data(data, what)
+    usage = what == "n" ? "n=(λ, n) or n=(formula, (λmin, λmax))" : "k=(λ, k)"
+    data isa Tuple && length(data) == 2 || throw(ArgumentError(
+        "$what data must be given as $usage, got $(typeof(data))"))
+    a, b = data
+    if a isa Formula
+        what == "n" || throw(ArgumentError(
+            "k data must be tabulated as k=(λ, k); dispersion formulas apply only to n"))
+        b isa Union{Tuple, AbstractVector} && length(b) == 2 || throw(ArgumentError(
+            "Formula input requires a wavelength range: n=(formula, (λmin, λmax))"))
+        lo, hi = _µm(b[1]), _µm(b[2])
+        isfinite(lo) && isfinite(hi) && 0 < lo <= hi || throw(ArgumentError(
+            "Invalid formula wavelength range ($lo, $hi) µm"))
+        return a, (lo, hi)
+    end
+    a isa AbstractVector && b isa AbstractVector || throw(ArgumentError(
+        "$what data must be given as $usage, got ($(typeof(a)), $(typeof(b)))"))
+    length(a) == length(b) || throw(ArgumentError(
+        "Mismatched $what table lengths: $(length(a)) wavelengths vs. $(length(b)) values"))
+    isempty(a) && throw(ArgumentError("Empty $what table"))
+    all(x -> x isa Real, b) || throw(ArgumentError(
+        "$what values must be dimensionless Real numbers, got $(eltype(b))"))
+    λ = Float64[_µm(x) for x in a]
+    v = Float64[x for x in b]
+    all(x -> isfinite(x) && x > 0, λ) || throw(ArgumentError(
+        "Wavelengths in $what table must be positive and finite"))
+    all(isfinite, v) || throw(ArgumentError("Non-finite values in $what table"))
+    raw = _clean_table(hcat(λ, v))
+    return LinearTable(raw[:, 1], raw[:, 2]), (raw[1, 1], raw[end, 1])
 end
 
 # Deprecated v0.5 field aliases
